@@ -1,0 +1,71 @@
+name: FlowDesk Windows
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - package-lock.json
+      - "**/*.cjs"
+      - "*.js"
+      - "*.css"
+      - "*.html"
+      - Build.ps1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flowdesk-windows-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'Kelw1n/FlowDesk' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked dependencies and test
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          if ($LASTEXITCODE) { exit 1 }
+          npm test
+          if ($LASTEXITCODE) { exit 1 }
+          node -e "require('./input.cjs').controller()"
+          if ($LASTEXITCODE) { exit 1 }
+          $version = node -p "require('./package.json').version"
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          "TAG=v$version" >> $env:GITHUB_ENV
+      - name: Check published versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "PUBLISHED=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Build Windows desktop and signed update
+        if: env.PUBLISHED != 'yes'
+        shell: pwsh
+        run: |
+          ./Build.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/release.cjs --sign
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Publish stable download and update files
+        if: env.PUBLISHED != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$TAG" dist/FlowDesk-Win64.zip dist/FlowDesk.asar dist/update.json dist/update.sigstore.json --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "Windows x64. Скачай FlowDesk-Win64.zip, распакуй и открой FlowDesk.exe. Остальные файлы нужны для автообновления."
