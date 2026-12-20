@@ -10,6 +10,7 @@ async function release() {
   try {
     for (const f of [
       'main.cjs',
+      'updates.cjs',
       'signal.cjs',
       'exchange.cjs',
       'input.cjs',

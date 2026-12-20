@@ -42,7 +42,8 @@
         <div class="brand">
           <svg><use href="#brand" /></svg>FlowDesk
         </div>
-        <button class="pill" id="updates" title="Проверить обновления">v0.2.1</button>
+        <button class="pill" id="updates" title="Проверить обновления">v0.2.2 · Обновления</button
+        ><span id="autoStatus">Автопроверка включена</span>
         <div class="spacer"></div>
         <span class="status" id="status">Доступ закрыт</span>
       </header>
@@ -63,7 +64,7 @@
             <option value="cloud">Свой сервер WSS</option>
           </select>
           <div id="manualHint" hidden>
-            Обменяйтесь кодами в личном чате. Для этого способа нужен прямой маршрут между ПК.
+            Передай код в личном чате. Поиск прямого маршрута использует STUN Google и Cloudflare.
           </div>
           <div id="local">
             <div class="row">
@@ -156,6 +157,7 @@
       <footer>
         <svg><use href="#lock" /></svg
         ><span id="note">Передавай приглашение только тому, кому доверяешь.</span>
+        <button id="fix" class="link" hidden>Как подключиться</button>
         <div class="spacer"></div>
         <span id="hotkey"></span>
       </footer>
@@ -204,6 +206,7 @@
     <dialog id="updateDialog">
       <h2>Обновления FlowDesk</h2>
       <p id="installed"></p>
+      <p id="lastCheck">Автоматически при запуске и каждые 30 минут</p>
       <p id="updateStatus" role="status">
         При запуске программа проверяет GitHub Releases. Обновления приложения применяются после
         перезапуска.
@@ -218,7 +221,7 @@
       <p>
         <b>Два кода через интернет.</b> Отправь приглашение FD2, получи ответ FDR и сверь номер голосом.
         Коды содержат сетевые адреса. Доступ открывается после подтверждения. Подходит для разовой
-        помощи. Для поиска маршрута используется STUN Google.
+        помощи. Для поиска маршрута используются STUN Google и Cloudflare.
       </p>
       <p>
         <b>В одной сети.</b> Выбери адрес Wi-Fi или Ethernet. Разреши приложению работу в доверенной

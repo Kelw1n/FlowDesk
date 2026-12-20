@@ -78,7 +78,8 @@ function network() {
 async function refresh() {
   const data = await api.init();
   ips = data.ips;
-  if (!$('updates').classList.contains('new')) $('updates').textContent = 'v' + data.appVersion;
+  if (!$('updates').classList.contains('new'))
+    $('updates').textContent = 'v' + data.appVersion + ' · Обновления';
   $('installed').textContent = 'Установлена версия ' + data.appVersion + '.';
   $('pauseHint').textContent = data.pauseKey ? 'Пауза и продолжение · Ctrl + Alt + Shift + F10' : '';
   network();
@@ -216,6 +217,7 @@ function start(side) {
   resume = id();
   $('profile').value = $('quality').value;
   $('note').classList.remove('error');
+  $('fix').hidden = true;
   $('note').textContent = 'Не передавай приглашение посторонним.';
   $('verify').textContent = '';
   $('status').textContent = 'Подключение';
@@ -282,6 +284,7 @@ function end(reason) {
   $('status').textContent = 'Доступ закрыт';
   $('note').classList.toggle('error', !!reason);
   $('note').textContent = reason || 'Сеанс остановлен.';
+  $('fix').hidden = !/^D0[1-4]/.test(reason || '');
   refresh();
 }
 function request(restart = false) {
@@ -295,6 +298,7 @@ function fatal(e) {
   api.stop();
   end(reason);
 }
+$('fix').onclick = () => $('guide').showModal();
 $('updates').onclick = () => {
   $('restart').disabled = !!role;
   $('updateDialog').showModal();
@@ -311,11 +315,26 @@ api.on((m) => {
       dev: 'Проверка доступна в сборке Windows x64.',
       checking: 'Проверяю GitHub Releases…',
       current: 'Установлена последняя версия.',
+      disk: 'Нет доступа к папке обновлений или недостаточно места. Распакуй программу в свою папку.',
+      signature: 'Не удалось подтвердить подпись выпуска. Установка остановлена.',
+      integrity: 'Загруженный пакет повреждён. Установка остановлена.',
       failed: 'Не удалось получить или проверить обновление. Текущая версия остаётся активной.',
       full: 'В версии ' + m.version + ' изменились системные компоненты. Скачай новый архив.',
       ready: 'Версия ' + m.version + ' проверена. Обновление применится при следующем запуске.',
     };
     $('updateStatus').textContent = text[m.state];
+    const status = $('autoStatus');
+    status.textContent =
+      {
+        dev: 'Режим разработки',
+        checking: 'Ищу обновления…',
+        current: 'Обновления проверены',
+        ready: 'Готово к перезапуску',
+        full: 'Доступен новый архив',
+      }[m.state] || 'Проверка не удалась';
+    if (m.state !== 'checking')
+      $('lastCheck').textContent = 'Последняя проверка · ' + new Date().toLocaleTimeString('ru-RU');
+    status.classList.toggle('warn', ['disk', 'signature', 'integrity', 'failed'].includes(m.state));
     $('check').disabled = m.state === 'checking';
     $('restart').hidden = m.state !== 'ready';
     $('restart').disabled = !!role;
@@ -343,8 +362,9 @@ api.on((m) => {
   if (m.t === 'directAnswer') {
     $('replyBox').hidden = $('copy').hidden = true;
     $('reply').value = '';
-    msg('Устанавливаю прямое соединение…');
-    $('detail').textContent = '';
+    msg('Проверяю прямой маршрут…');
+    deadline = Date.now() + 35000;
+    $('detail').textContent = 'Коды приняты. До соединения экран остаётся закрытым.';
     begin = Date.now();
     finishManual(m.sdp).catch(fatal);
   }
@@ -428,7 +448,13 @@ function setLive(ok) {
   } else {
     $('curtain').hidden = !paused;
     $('retry').hidden = manual;
-    if (manual) send({ t: 'quality', mode: $('profile').value });
+    if (manual) {
+      send({ t: 'quality', mode: $('profile').value });
+      const connectedPeer = pc;
+      setTimeout(() => {
+        if (pc === connectedPeer && live) send({ t: 'quality', mode: $('profile').value });
+      }, 1500);
+    }
     $('lobby').hidden = $('home').hidden = true;
     $('viewer').hidden = false;
     $('access').textContent = control ? 'Управление' : 'Просмотр';
@@ -459,7 +485,7 @@ function received(m, unreliable = false) {
     return;
   }
   if (m.t === 'ping') {
-    if (!live && manual && chan?.readyState === 'open') setLive(true);
+    if (!live && manual && started && chan?.readyState === 'open') setLive(true);
     send({ t: 'pong', at: m.at, paused: role === 'host' ? paused : undefined });
     lastSeen = Date.now();
     return;
@@ -485,7 +511,7 @@ function channel(c) {
   else if (c.label === 'control') {
     chan = c;
     c.onopen = () => {
-      if (chan === c) setLive(true);
+      if (chan === c && !(manual && role === 'host' && !local)) setLive(true);
     };
     c.onclose = () => {
       if (chan === c && !backup) setLive(false);
@@ -567,13 +593,13 @@ async function setupManual(m) {
       const changed = () => {
         if (p.iceGatheringState === 'complete') done();
       };
-      const timer = setTimeout(done, 5500);
+      const timer = setTimeout(done, 9500);
       p.addEventListener('icegatheringstatechange', changed);
     });
   }
   if (pc !== p) return;
   if (!p.localDescription.sdp.includes('a=candidate:'))
-    throw Error('Нет прямого маршрута. Попробуй Tailscale или WSS.');
+    throw Error('Нет сетевых адресов для прямой связи. Попробуй Tailscale или WSS.');
   const result = await api.directCode(p.localDescription.sdp);
   if (pc !== p || live) return;
   if (result.error) throw Error(result.error);
@@ -599,28 +625,72 @@ async function setupManual(m) {
 }
 async function finishManual(sdp) {
   const p = pc;
-  const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { frameRate: { ideal: 60, max: 60 } },
-    audio: false,
-  });
-  if (pc !== p) {
-    stream.getTracks().forEach((t) => t.stop());
-    return;
+  try {
+    await p.setRemoteDescription({ type: 'answer', sdp });
+    if (pc !== p) return;
+    const transport = () => {
+      if (pc === p && ['connected', 'completed'].includes(p.iceConnectionState)) {
+        msg('Открываю защищённый канал…');
+        api.directPhase('transport');
+      }
+    };
+    p.oniceconnectionstatechange = transport;
+    transport();
+    if (p.connectionState !== 'connected') {
+      await new Promise((resolve) => {
+        const changed = () => {
+          if (pc !== p || ['connected', 'closed', 'failed'].includes(p.connectionState)) done();
+        };
+        const done = () => {
+          clearTimeout(timer);
+          p.removeEventListener('connectionstatechange', changed);
+          resolve();
+        };
+        const timer = setTimeout(done, 34500);
+        p.addEventListener('connectionstatechange', changed);
+        changed();
+      });
+    }
+    if (pc !== p || p.connectionState !== 'connected') return;
+    p.oniceconnectionstatechange = null;
+    api.directPhase('capture');
+    msg('Подключено. Запускаю показ…');
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 60, max: 60 } },
+      audio: false,
+    });
+    if (pc !== p) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const track = stream.getVideoTracks()[0];
+    track.onended = () => {
+      if (local === stream) api.stop();
+    };
+    try {
+      await p
+        .getTransceivers()
+        .find((t) => t.receiver.track.kind === 'video')
+        .sender.replaceTrack(track);
+    } catch (error) {
+      track.stop();
+      throw error;
+    }
+    if (pc !== p) {
+      track.stop();
+      return;
+    }
+    local = stream;
+    if (chan?.readyState === 'open') setLive(true);
+    await tune('normal');
+  } catch (e) {
+    if (pc !== p) return;
+    if (p.connectionState === 'connected') {
+      send({ t: 'hangup' });
+      api.stop();
+      end('D04 · Канал открыт, но захват экрана не запустился. Проверь основной монитор.');
+    } else fatal(e);
   }
-  local = stream;
-  const track = stream.getVideoTracks()[0];
-  track.onended = () => {
-    if (local === stream) api.stop();
-  };
-  await p
-    .getTransceivers()
-    .find((t) => t.receiver.track.kind === 'video')
-    .sender.replaceTrack(track);
-  await tune('normal');
-  if (pc !== p) return;
-  await p.setRemoteDescription({ type: 'answer', sdp });
-  if (pc !== p) return;
-  await tune('normal');
 }
 async function capture(mode) {
   dispose();
@@ -807,6 +877,11 @@ setInterval(() => {
   if (role) updateClock();
   if (!role || !sid) return;
   if (manual && !live) {
+    if (!started && role === 'view' && pc?.connectionState === 'failed') {
+      api.stop();
+      end('D02 · Не удалось связаться с владельцем. Создайте новые коды или используйте Tailscale.');
+      return;
+    }
     if (started && chan?.readyState === 'open') send({ t: 'ping', at: Date.now() });
     return;
   }

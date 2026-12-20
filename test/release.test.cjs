@@ -25,11 +25,13 @@ const manifest = {
   sha256: sha(payload),
 };
 const mockRead = async (url) =>
-  url.endsWith('update.json')
-    ? Buffer.from(JSON.stringify(manifest))
-    : url.endsWith('asar')
-      ? payload
-      : Buffer.from('{}');
+  url.startsWith('https://api.github.com/')
+    ? Buffer.from(JSON.stringify({ tag_name: 'v0.3.0' }))
+    : new URL(url).pathname.endsWith('update.json')
+      ? Buffer.from(JSON.stringify(manifest))
+      : url.endsWith('asar')
+        ? payload
+        : Buffer.from('{}');
 test('manual invitation and response preserve each role and have a shared verification number', () => {
   const id = newId();
   const build = (dir) => ({
@@ -93,7 +95,7 @@ test('update signer is restricted to this repository workflow on main', async ()
 test('version checks, failed signature and corrupt package block updates', async () => {
   assert.equal(newer('0.12.0', '0.9.9'), true);
   assert.equal(newer('../1.0.0', '0.2.0'), false);
-  assert.equal((await fetchRelease('0.4.0', mockRead)).state, 'current');
+  assert.equal((await fetchRelease('0.3.0', mockRead)).state, 'current');
   await assert.rejects(fetchRelease('0.2.0', mockRead), /Sigstore/);
   const tamper = async (url) => (url.endsWith('asar') ? Buffer.from('bad') : mockRead(url));
   await assert.rejects(
@@ -120,4 +122,40 @@ test('staged update promotes on healthy start, failed trial rolls back to previo
   assert.throws(() => store.stage(m, next));
   fs.writeFileSync(current, 'corrupt');
   assert.equal(store.boot(), dir);
+});
+test('a stale latest redirect is checked against the release API and the signed versioned manifest', async () => {
+  const read = async (url) => {
+    if (url.includes('/latest/download/')) {
+      assert.match(url, /\?check=\d+$/);
+      return Buffer.from(JSON.stringify({ ...manifest, version: '0.2.1' }));
+    }
+    return mockRead(url);
+  };
+  let checked = 0;
+  const r = await fetchRelease('0.2.1', read, async (data) => {
+    assert.equal(JSON.parse(data).version, '0.3.0');
+    checked++;
+  });
+  assert.equal(checked, 1);
+  assert.equal(r.state, 'ready');
+  assert.deepEqual(r.payload, payload);
+  await assert.rejects(
+    fetchRelease('0.2.1', async (url) =>
+      url.includes('api.github.com') ? Buffer.from('{"tag_name":"v0.4.0"}') : read(url),
+    ),
+    /Unexpected release/,
+  );
+});
+test('route diagnostics distinguish STUN, connectivity, transport and capture without exposing IPs', () => {
+  const { failure, routes } = require('../exchange.cjs');
+  const local = 'a=candidate:1 1 udp 100 192.168.3.4 52510 typ host';
+  const mapped = 'a=candidate:2 1 udp 101 203.0.113.1 38452 typ srflx raddr 0.0.0.0 rport 0';
+  assert.equal(routes(local), 'local');
+  assert.equal(routes(mapped), 'mapped');
+  assert.equal(routes('a=candidate:2 1 udp 101 2001:db8::2 33455 typ host'), 'ipv6');
+  assert.match(failure(local, local, 'route'), /^D01/);
+  assert.match(failure(local, mapped, 'route'), /^D02/);
+  assert.match(failure(local, mapped, 'transport'), /^D03/);
+  assert.match(failure(local, local, 'capture'), /^D04/);
+  assert.doesNotMatch(failure(local, mapped, 'route'), /192\.168|203\.0/);
 });

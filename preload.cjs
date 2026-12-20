@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('desk', {
   init: () => ipcRenderer.invoke('init'),
   start: (options) => ipcRenderer.invoke('start', options),
   copy: () => ipcRenderer.invoke('copy'),
+  directPhase: (phase) => ipcRenderer.send('directPhase', phase),
   directCode: (sdp) => ipcRenderer.invoke('directCode', sdp),
   acceptDirect: (code) => ipcRenderer.invoke('acceptDirect', code),
   pause: () => ipcRenderer.send('pause'),

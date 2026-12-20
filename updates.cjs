@@ -69,16 +69,50 @@ async function download(url, limit) {
   return Buffer.concat(bytes);
 }
 async function fetchRelease(current, read = download, verify = verifyManifest) {
-  const data = await read(releasePage + '/download/update.json', 4096);
-  const m = JSON.parse(data);
-  validate(m);
-  if (!newer(m.version, current)) return { state: 'current' };
+  // A cached redirect for /latest can point to the previous tag after a release.
+  const query = '?check=' + Date.now();
+  let data, m;
+  try {
+    data = await read(releasePage + '/download/update.json' + query, 4096);
+    m = JSON.parse(data);
+    validate(m);
+  } catch {
+    m = null;
+  }
+  if (!m || !newer(m.version, current)) {
+    const meta = JSON.parse(
+      await read('https://api.github.com/repos/' + repo + '/releases/latest' + query, 131072),
+    );
+    const version = String(meta.tag_name || '').replace(/^v/, '');
+    if (!versionOK(version) || meta.draft || meta.prerelease) throw Error('Invalid release tag');
+    if (!newer(version, current)) {
+      if (newer(current, version)) throw Error('Stale release metadata');
+      return { state: 'current' };
+    }
+    data = await read(
+      'https://github.com/' + repo + '/releases/download/v' + version + '/update.json',
+      4096,
+    );
+    m = JSON.parse(data);
+    validate(m);
+    if (m.version !== version) throw Error('Unexpected release version');
+  }
   const base = 'https://github.com/' + repo + '/releases/download/v' + m.version + '/';
   const signature = JSON.parse(await read(base + 'update.sigstore.json', 262144));
-  await verify(data, signature);
+  try {
+    await verify(data, signature);
+  } catch (err) {
+    err.updateStep = 'signature';
+    throw err;
+  }
   if (m.runtime !== runtimeID()) return { state: 'full', version: m.version };
   const payload = await read(base + 'FlowDesk.asar', m.size);
-  assertBytes(m, payload);
+  try {
+    assertBytes(m, payload);
+  } catch (err) {
+    err.updateStep = 'integrity';
+    throw err;
+  }
   return { state: 'ready', manifest: m, payload };
 }
 function write(file, data) {

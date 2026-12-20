@@ -571,3 +571,22 @@ button.pill.new {
 #updateDialog h2 {
   margin-bottom: 6px;
 }
+
+#autoStatus,
+#lastCheck {
+  font-size: 12px;
+  color: #aab8ad;
+}
+#autoStatus.warn {
+  color: #ffd49f;
+}
+#note {
+  user-select: text;
+}
+#fix {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+#hotkey {
+  white-space: nowrap;
+}

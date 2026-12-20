@@ -58,3 +58,33 @@ function number(offer, answer) {
   return hash.slice(0, 4) + ' ' + hash.slice(4);
 }
 module.exports = { pack, unpack, newId, number };
+
+// Keep raw addresses, ports and ICE credentials out of user-visible diagnostics.
+function routes(sdp = '') {
+  const lines = String(sdp)
+    .split(/\r?\n/)
+    .filter((s) => s.startsWith('a=candidate:'));
+  if (lines.some((s) => / typ relay(?: |$)/.test(s))) return 'relay';
+  if (lines.some((s) => / typ (srflx|prflx)(?: |$)/.test(s))) return 'mapped';
+  if (
+    lines.some((s) => {
+      const ip = s.split(/ +/)[4] || '';
+      return require('node:net').isIP(ip) === 6 && /^[23]/i.test(ip);
+    })
+  )
+    return 'ipv6';
+  return lines.length ? 'local' : 'none';
+}
+function failure(offer, answer, phase) {
+  if (phase === 'capture')
+    return 'D04 · ПК соединились, но экран не захвачен. Проверь доступ к основному монитору.';
+  if (phase === 'transport')
+    return 'D03 · Сетевой маршрут найден, но канал не открылся. Создайте новые коды на обоих ПК.';
+  const a = routes(offer),
+    b = routes(answer);
+  if (['local', 'none'].includes(a) && ['local', 'none'].includes(b))
+    return 'D01 · В кодах нет внешнего адреса от STUN. Используйте Tailscale или WSS с TURN.';
+  return 'D02 · Прямое соединение не установлено. Попробуйте другую сеть или Tailscale на обоих ПК.';
+}
+module.exports.routes = routes;
+module.exports.failure = failure;

@@ -13,7 +13,8 @@ const {
   powerSaveBlocker,
 } = require('electron');
 const path = require('node:path');
-const updater = require(path.join(app.getAppPath(), 'updates.cjs'));
+const updater = require('./updates.cjs');
+const updateStore = require(path.join(app.getAppPath(), 'updates.cjs')).store;
 const appVersion = require('./package.json').version;
 let checking = false;
 async function checkUpdates() {
@@ -22,13 +23,14 @@ async function checkUpdates() {
   const report = (state, version) => post('update', { state, version });
   try {
     if (!app.isPackaged || process.platform !== 'win32') return report('dev');
-    if (updater.store.pending) return report('ready', updater.store.pending);
+    if (updateStore.pending) return report('ready', updateStore.pending);
     report('checking');
     const result = await updater.fetchRelease(appVersion);
-    if (result.state === 'ready') updater.store.stage(result.manifest, result.payload);
+    if (result.state === 'ready') updateStore.stage(result.manifest, result.payload);
     report(result.state, result.manifest?.version || result.version);
-  } catch {
-    report('failed');
+  } catch (e) {
+    if (['EACCES', 'EPERM', 'EROFS', 'ENOSPC'].includes(e.code)) report('disk');
+    else report(e.updateStep || 'failed');
   } finally {
     checking = false;
   }
@@ -37,7 +39,7 @@ ipcMain.on('updateCheck', (e) => {
   if (valid(e)) checkUpdates();
 });
 ipcMain.on('updateRestart', (e) => {
-  if (!valid(e) || active || !updater.store.pending) return;
+  if (!valid(e) || active || !updateStore.pending) return;
   app.relaunch();
   app.quit();
 });
@@ -167,7 +169,14 @@ async function confirmAccess(s, code) {
 }
 function directStart(s, o) {
   s.manual = true;
-  const params = { control: s.control, ice: [{ urls: 'stun:stun.l.google.com:19302' }] };
+  const params = {
+    control: s.control,
+    ice: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.cloudflare.com:443' },
+    ],
+  };
   if (s.role === 'host') {
     s.id = exchange.newId();
     win.setTitle('FlowDesk • Подготовка приглашения');
@@ -202,11 +211,13 @@ async function acceptDirect(s, code) {
     s.allowed = true;
     s.block = powerSaveBlocker.start('prevent-app-suspension');
     win.setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
+    clearTimeout(s.deadline);
+    const offer = exchange.unpack('offer', s.invite);
+    s.directPhase = 'route';
     post('directAnswer', { sdp: reply.sdp });
     s.directTimer = setTimeout(() => {
-      if (active === s && !s.live)
-        stop('Прямой маршрут недоступен. Попробуй Tailscale или свой WSS-сервер.');
-    }, 26000);
+      if (active === s && !s.live) stop(exchange.failure(offer.sdp, reply.sdp, s.directPhase));
+    }, 35000);
   } catch (e) {
     if (s === active) {
       s.pending = false;
@@ -400,6 +411,10 @@ ipcMain.handle('directCode', (e, sdp) => {
   }
 });
 ipcMain.handle('acceptDirect', (e, code) => valid(e) && acceptDirect(active, code.trim()));
+ipcMain.on('directPhase', (e, phase) => {
+  if (valid(e) && active?.manual && active.allowed && ['transport', 'capture'].includes(phase))
+    active.directPhase = phase;
+});
 ipcMain.on('pause', (e) => {
   if (valid(e)) pause();
 });
@@ -520,10 +535,17 @@ app.whenReady().then(() => {
   wc.once('did-finish-load', () => {
     if (!app.isPackaged || process.platform !== 'win32') return;
     setTimeout(() => {
-      if (!wc.isDestroyed()) updater.store.healthy();
+      if (!wc.isDestroyed()) {
+        try {
+          updateStore.healthy();
+        } catch {
+          post('update', { state: 'disk' });
+        }
+      }
     }, 3000);
-    setTimeout(checkUpdates, 6500);
-    setInterval(checkUpdates, 6 * 3600000).unref();
+    setTimeout(checkUpdates, 4500);
+    setInterval(checkUpdates, 30 * 60000).unref();
+    powerMonitor.on('resume', () => setTimeout(checkUpdates, 8000));
   });
   win.loadFile(path.join(__dirname, 'index.html'));
 });
