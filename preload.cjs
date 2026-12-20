@@ -1,0 +1,20 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('desk', {
+  check: () => ipcRenderer.send('updateCheck'),
+  restart: () => ipcRenderer.send('updateRestart'),
+  downloadPage: () => ipcRenderer.send('downloadPage'),
+  init: () => ipcRenderer.invoke('init'),
+  start: (options) => ipcRenderer.invoke('start', options),
+  copy: () => ipcRenderer.invoke('copy'),
+  directCode: (sdp) => ipcRenderer.invoke('directCode', sdp),
+  acceptDirect: (code) => ipcRenderer.invoke('acceptDirect', code),
+  pause: () => ipcRenderer.send('pause'),
+  stop: () => ipcRenderer.send('stop'),
+  fullscreen: () => ipcRenderer.send('fullscreen'),
+  signal: (m) => ipcRenderer.send('signal', m),
+  input: (m) => ipcRenderer.send('input', m),
+  release: () => ipcRenderer.send('release'),
+  live: (ok) => ipcRenderer.send('live', ok),
+  on: (fn) => ipcRenderer.on('event', (_, m) => fn(m)),
+});

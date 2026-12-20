@@ -1,0 +1,162 @@
+'use strict';
+const WebSocket = require('ws');
+const { EventEmitter } = require('node:events');
+const { createHash, hkdfSync, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
+const { isIPv4 } = require('node:net');
+const token = () => randomBytes(32).toString('base64url');
+const roomId = (secret) =>
+  createHash('sha256')
+    .update('flowdesk/1/' + secret)
+    .digest('hex');
+const privateIP = (ip) =>
+  isIPv4(ip) &&
+  /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.)/.test(
+    ip,
+  );
+function address(value) {
+  const u = new URL(value);
+  if (
+    u.username ||
+    u.password ||
+    u.search ||
+    u.hash ||
+    u.pathname !== '/' ||
+    !(u.protocol === 'wss:' || (u.protocol === 'ws:' && privateIP(u.hostname) && u.port === '49371'))
+  )
+    throw Error('Неверный адрес сервера');
+  return u.origin;
+}
+function parseInvite(value) {
+  const match = /^FD1\|([^|\s]{6,260})\|([\w-]{43})$/.exec(value.trim());
+  if (!match) throw Error('Вставь приглашение целиком, начиная с FD1');
+  return { url: address(match[1]), secret: match[2] };
+}
+// Each endpoint contributes fresh entropy on every pairing, including after a reconnect.
+function box(secret, role, hostNonce, viewNonce) {
+  const salt = Buffer.from(hostNonce + viewNonce, 'hex');
+  const key = (side) =>
+    hkdfSync('sha256', Buffer.from(secret, 'base64url'), salt, 'FlowDesk/1/' + side, 32);
+  const tx = key(role),
+    rx = key(role === 'host' ? 'view' : 'host');
+  let sent = 0,
+    received = 0;
+  const iv = (n) => {
+    const b = Buffer.alloc(12);
+    b.writeBigUInt64BE(BigInt(n), 4);
+    return b;
+  };
+  return {
+    seal(body) {
+      const cipher = createCipheriv('aes-256-gcm', tx, iv(sent++));
+      return Buffer.concat([
+        cipher.update(JSON.stringify(body)),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]).toString('base64url');
+    },
+    open(body) {
+      const buf = Buffer.from(body, 'base64url');
+      if (buf.length < 17) throw Error('Incomplete packet');
+      const cipher = createDecipheriv('aes-256-gcm', rx, iv(received));
+      cipher.setAuthTag(buf.subarray(-16));
+      const data = Buffer.concat([cipher.update(buf.subarray(0, -16)), cipher.final()]);
+      received++;
+      return JSON.parse(data.toString());
+    },
+  };
+}
+class Link extends EventEmitter {
+  constructor(options) {
+    super();
+    Object.assign(this, options);
+    this.tries = 0;
+  }
+  connect() {
+    if (this.closed) return;
+    const ws = (this.ws = new WebSocket(this.url, {
+      handshakeTimeout: 6500,
+      perMessageDeflate: false,
+      maxPayload: 65536,
+    }));
+    let last = Date.now();
+    const watch = setInterval(() => {
+      if (Date.now() - last > 14000) ws.terminate();
+    }, 2500);
+    ws.on('ping', () => (last = Date.now()));
+    ws.on('open', () =>
+      ws.send(JSON.stringify({ role: this.role, id: roomId(this.secret), key: this.key })),
+    );
+    ws.on('error', () => ws.terminate());
+    ws.on('close', (code) => {
+      clearInterval(watch);
+      this.channel = null;
+      if (this.closed) return;
+      if (code === 4003) return this.emit('fatal', 'Неверный ключ сервера или приглашение');
+      this.emit(
+        'state',
+        code === 4009
+          ? 'Занято, повторяю…'
+          : code === 4004
+            ? 'Жду второй ПК…'
+            : 'Восстанавливаю связь с сервером…',
+      );
+      this.retry = setTimeout(
+        () => this.connect(),
+        Math.min(8000, 500 * 2 ** Math.min(4, this.tries++)) + Math.random() * 350,
+      );
+    });
+    ws.on('message', (raw) => {
+      if (this.closed) return;
+      last = Date.now();
+      try {
+        const m = JSON.parse(raw);
+        if (m.t === 'ready') {
+          this.tries = 0;
+          this.emit('ready');
+          return;
+        }
+        if (m.t === 'left') {
+          this.channel = null;
+          this.tag = null;
+          this.emit('left');
+          return;
+        }
+        if (m.t === 'pair' && /^[a-f0-9]{32}$/.test(m.tag)) {
+          this.tag = m.tag;
+          this.channel = null;
+          this.ice = this.url.startsWith('wss:') && Array.isArray(m.ice) ? m.ice : [];
+          this.nonce = randomBytes(32).toString('hex');
+          this.raw(this.nonce);
+          return;
+        }
+        if (m.t !== 'packet' || !this.tag || m.tag !== this.tag) return;
+        if (!this.channel) {
+          if (!/^[a-f0-9]{64}$/.test(m.body)) throw Error('Invalid challenge');
+          const nonces = this.role === 'host' ? [this.nonce, m.body] : [m.body, this.nonce];
+          this.channel = box(this.secret, this.role, ...nonces);
+          this.send({ t: 'hello' });
+          return;
+        }
+        const data = this.channel.open(m.body);
+        if (data.t === 'hello') this.emit('pair', this.ice);
+        else this.emit('data', data);
+      } catch {
+        ws.terminate();
+      }
+    });
+  }
+  raw(body) {
+    if (this.ws?.readyState === WebSocket.OPEN)
+      this.ws.send(JSON.stringify({ t: 'packet', tag: this.tag, body }));
+  }
+  send(data) {
+    if (this.channel) this.raw(this.channel.seal(data));
+  }
+  close() {
+    this.closed = true;
+    clearTimeout(this.retry);
+    this.ws?.close();
+    this.channel = null;
+  }
+}
+module.exports = { Link, box, privateIP, address, token, roomId, parseInvite };

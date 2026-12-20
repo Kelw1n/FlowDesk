@@ -1,0 +1,116 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const WebSocket = require('ws');
+const { Link, roomId, token, box, parseInvite, address, privateIP } = require('../signal.cjs');
+const { controller } = require('../input.cjs');
+const { broker } = require('../server/broker.cjs');
+
+test('only private LAN endpoints or WSS at root; no credentials inside URLs', () => {
+  const secret = token();
+  for (const url of ['ws://192.168.10.2:49371', 'ws://100.64.0.5:49371', 'wss://desk.example.org']) {
+    assert.deepEqual(parseInvite('FD1|' + url + '|' + secret), { url, secret });
+  }
+  for (const url of [
+    'ws://example.org',
+    'ws://192.168.1.1:8080',
+    'https://x',
+    'wss://u:p@x',
+    'wss://a/b',
+    'file:///a',
+  ])
+    assert.throws(() => address(url));
+  assert.equal(privateIP('100.128.1.1'), false);
+  assert.throws(() => parseInvite('FD1|wss://example.org|1234'));
+});
+test('encrypted packets reject damage, reflection, replay and a different session', () => {
+  const secret = token(),
+    h = 'a'.repeat(64),
+    v = 'b'.repeat(64);
+  const a = box(secret, 'host', h, v),
+    b = box(secret, 'view', h, v);
+  const data = { t: 'offer', sdp: 'example video session' };
+  const msg = a.seal(data);
+  assert.throws(() => a.open(msg));
+  assert.throws(() => b.open('_' + msg));
+  assert.throws(() => box(secret, 'view', h, 'c'.repeat(64)).open(msg));
+  assert.throws(() => box(token(), 'view', h, v).open(msg));
+  assert.deepEqual(b.open(msg), data);
+  assert.throws(() => b.open(msg));
+  assert.deepEqual(a.open(b.seal({ ok: 1 })), { ok: 1 });
+});
+test(
+  'two peers exchange signaling and re-pair after an interrupted socket',
+  { timeout: 10000 },
+  async (t) => {
+    const key = token(),
+      secret = token();
+    const server = await broker({ admin: key, onlyRoom: roomId(secret), port: 0 });
+    const url = 'ws://127.0.0.1:' + server.port;
+    const host = new Link({ role: 'host', key, url, secret });
+    const view = new Link({ role: 'view', url, secret });
+    t.after(() => {
+      host.close();
+      view.close();
+      server.close();
+    });
+    host.connect();
+    await once(host, 'ready');
+    let paired = Promise.all([once(host, 'pair'), once(view, 'pair')]);
+    view.connect();
+    await paired;
+    const data = once(host, 'data');
+    view.send({ t: 'request', value: 42 });
+    assert.deepEqual((await data)[0], { t: 'request', value: 42 });
+    const before = host.channel;
+    paired = Promise.all([once(host, 'pair'), once(view, 'pair')]);
+    view.ws.terminate();
+    await paired;
+    assert.notEqual(before, host.channel);
+    const reply = once(view, 'data');
+    host.send({ t: 'answer', value: 77 });
+    assert.deepEqual((await reply)[0], { t: 'answer', value: 77 });
+  },
+);
+test('broker requires server key and denies extra viewers', { timeout: 5000 }, async (t) => {
+  const key = token(),
+    id = roomId(token()),
+    s = await broker({ admin: key, port: 0 });
+  t.after(() => s.close());
+  const open = async (role, pass) => {
+    const ws = new WebSocket('ws://127.0.0.1:' + s.port);
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ role, id, key: pass }));
+    return ws;
+  };
+  assert.equal((await once(await open('host', 'invalid'), 'close'))[0], 4003);
+  assert.equal((await once(await open('view'), 'close'))[0], 4004);
+  await once(await open('host', key), 'message');
+  await once(await open('view'), 'message');
+  assert.equal((await once(await open('view'), 'close'))[0], 4009);
+});
+test('Windows x64 INPUT layout, coordinates, scan codes and release', () => {
+  const out = [],
+    c = controller((b) => {
+      out.push(b);
+      return true;
+    });
+  c.input({ t: 'key', code: 'ArrowRight', down: true });
+  c.input({ t: 'button', x: 1, y: 0.5, i: 0, down: true });
+  c.input({ t: 'move', x: Infinity, y: 0 });
+  c.input({ t: 'button', x: 0, y: 0, i: 5, down: true });
+  c.input({ t: 'key', code: '__proto__', down: true });
+  c.release();
+  c.release();
+  assert.equal(out.length, 4);
+  assert.ok(out.every((b) => b.length === 40));
+  assert.equal(out[0].readUInt32LE(0), 1);
+  assert.equal(out[0].readUInt16LE(10), 77);
+  assert.equal(out[0].readUInt32LE(12), 9);
+  assert.equal(out[1].readUInt32LE(8), 65535);
+  assert.equal(out[1].readUInt32LE(12), 32768);
+  assert.equal(out[1].readUInt32LE(20), 0x8003);
+  assert.equal(out[2].readUInt32LE(12), 11);
+  assert.equal(out[3].readUInt32LE(20), 4);
+});

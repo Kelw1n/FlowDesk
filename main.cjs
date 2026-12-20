@@ -1,0 +1,531 @@
+'use strict';
+const {
+  app,
+  BrowserWindow,
+  session,
+  desktopCapturer,
+  dialog,
+  screen,
+  clipboard,
+  ipcMain,
+  globalShortcut,
+  powerMonitor,
+  powerSaveBlocker,
+} = require('electron');
+const path = require('node:path');
+const updater = require(path.join(app.getAppPath(), 'updates.cjs'));
+const appVersion = require('./package.json').version;
+let checking = false;
+async function checkUpdates() {
+  if (checking) return;
+  checking = true;
+  const report = (state, version) => post('update', { state, version });
+  try {
+    if (!app.isPackaged || process.platform !== 'win32') return report('dev');
+    if (updater.store.pending) return report('ready', updater.store.pending);
+    report('checking');
+    const result = await updater.fetchRelease(appVersion);
+    if (result.state === 'ready') updater.store.stage(result.manifest, result.payload);
+    report(result.state, result.manifest?.version || result.version);
+  } catch {
+    report('failed');
+  } finally {
+    checking = false;
+  }
+}
+ipcMain.on('updateCheck', (e) => {
+  if (valid(e)) checkUpdates();
+});
+ipcMain.on('updateRestart', (e) => {
+  if (!valid(e) || active || !updater.store.pending) return;
+  app.relaunch();
+  app.quit();
+});
+ipcMain.on('downloadPage', (e) => {
+  if (valid(e)) require('electron').shell.openExternal(updater.releasePage);
+});
+const os = require('node:os');
+const { Link, privateIP, address, token, roomId, parseInvite } = require('./signal.cjs');
+const { broker } = require('./server/broker.cjs');
+const exchange = require('./exchange.cjs');
+const { controller } = require('./input.cjs');
+let win,
+  active,
+  keyboard,
+  hotkey = false,
+  pauseKey = false;
+const shortcut = 'CommandOrControl+Alt+Shift+F12';
+const post = (t, data = {}) => {
+  if (win && !win.isDestroyed()) win.webContents.send('event', { t, ...data });
+};
+function addresses() {
+  try {
+    return [
+      ...new Set(
+        Object.values(os.networkInterfaces())
+          .flat()
+          .filter((i) => !i.internal && privateIP(i.address))
+          .map((i) => i.address),
+      ),
+    ];
+  } catch {
+    return process.platform === 'linux' ? ['127.0.0.1'] : [];
+  }
+}
+function uncopy(s) {
+  if (s.invite && clipboard.readText() === s.invite) clipboard.clear();
+}
+function pause() {
+  const s = active;
+  if (s?.role !== 'host' || !s.allowed || !s.live) return;
+  s.paused = !s.paused;
+  keyboard?.release();
+  post('privacy', { paused: s.paused });
+  win.setTitle(
+    s.paused
+      ? 'FlowDesk • Показ на паузе'
+      : 'FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'),
+  );
+}
+function reset(s) {
+  s.paused = false;
+  clearTimeout(s.directTimer);
+  s.prompt?.abort();
+  s.prompt = null;
+  clearTimeout(s.deadline);
+  clearTimeout(s.grace);
+  clearTimeout(s.copyTimer);
+  s.grace = null;
+  s.bound = false;
+  s.allowed = false;
+  s.live = false;
+  s.pending = null;
+  s.resume = null;
+  keyboard?.release();
+  if (s.block !== undefined) {
+    powerSaveBlocker.stop(s.block);
+    s.block = undefined;
+  }
+  uncopy(s);
+}
+function stop(reason = '', notify = true) {
+  const s = active;
+  if (!s) return;
+  active = null;
+  if (notify) s.link?.send({ t: 'bye' });
+  reset(s);
+  s.link?.close();
+  if (s.local) setTimeout(() => s.local.close(), 180);
+  if (win && !win.isDestroyed()) {
+    win.setFullScreen(false);
+    win.setTitle('FlowDesk');
+    post('end', { reason });
+  }
+}
+function peerEnded(s) {
+  if (active !== s) return;
+  if (s.role === 'host' && s.own) {
+    reset(s);
+    win.setTitle('FlowDesk • Личный доступ включён');
+    post('waiting', { own: true });
+  } else stop('Сеанс завершён', false);
+}
+function grace(s) {
+  if (s.grace || (!s.allowed && s.role !== 'view')) return;
+  s.grace = setTimeout(() => {
+    if (active === s && !s.live) {
+      if (s.role === 'view') stop('Связь потеряна. Попробуй подключиться заново');
+      else peerEnded(s);
+    }
+  }, 45000);
+}
+async function confirmAccess(s, code) {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  const prompt = new AbortController();
+  s.prompt?.abort();
+  s.prompt = prompt;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'FlowDesk',
+    message: 'Разрешить подключение?',
+    detail:
+      'Сверь номер с собеседником — ' +
+      code +
+      '.\nОн получит ' +
+      (s.control ? 'доступ к экрану, мыши и клавиатуре.' : 'только просмотр экрана.') +
+      '\nПри несовпадении номера отклони запрос.',
+    buttons: ['Отклонить', 'Разрешить'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    signal: prompt.signal,
+  });
+  if (prompt !== s.prompt) return false;
+  s.prompt = null;
+  return response === 1;
+}
+function directStart(s, o) {
+  s.manual = true;
+  const params = { control: s.control, ice: [{ urls: 'stun:stun.l.google.com:19302' }] };
+  if (s.role === 'host') {
+    s.id = exchange.newId();
+    win.setTitle('FlowDesk • Подготовка приглашения');
+  } else {
+    s.offer = o.invite.trim();
+    const offer = exchange.unpack('offer', s.offer);
+    s.id = offer.id;
+    s.control = offer.control;
+    params.control = offer.control;
+    params.sdp = offer.sdp;
+  }
+  s.deadline = setTimeout(() => {
+    if (active === s && !s.live) stop('Срок кода истёк. Создай новое приглашение.');
+  }, 180000);
+  post('manual', { ...params, id: s.id });
+}
+async function acceptDirect(s, code) {
+  if (!s?.manual || s.role !== 'host' || s.allowed || s.pending || !s.invite) return;
+  try {
+    const reply = exchange.unpack('answer', code);
+    if (reply.id !== s.id || reply.control !== s.control)
+      throw Error('Ответ относится к другому приглашению.');
+    s.pending = true;
+    const ok = await confirmAccess(s, exchange.number(s.invite, code));
+    if (active !== s) return;
+    s.pending = false;
+    if (!ok) {
+      stop('Запрос отклонён');
+      return;
+    }
+    uncopy(s);
+    s.allowed = true;
+    s.block = powerSaveBlocker.start('prevent-app-suspension');
+    win.setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
+    post('directAnswer', { sdp: reply.sdp });
+    s.directTimer = setTimeout(() => {
+      if (active === s && !s.live)
+        stop('Прямой маршрут недоступен. Попробуй Tailscale или свой WSS-сервер.');
+    }, 26000);
+  } catch (e) {
+    if (s === active) {
+      s.pending = false;
+      return e.message;
+    }
+  }
+}
+async function request(s, msg) {
+  if (s.pending || !/^[a-f0-9]{32}$/.test(msg.resume)) return;
+  if (s.resume && s.resume !== msg.resume) {
+    s.link.send({ t: 'deny' });
+    return;
+  }
+  if (s.allowed && s.live && !msg.restart) {
+    s.bound = true;
+    s.link.send({ t: 'synced' });
+    return;
+  }
+  const pending = (s.pending = Symbol());
+  const epoch = s.epoch;
+  if (!s.allowed && !s.own) {
+    const granted = await confirmAccess(s, msg.resume.slice(0, 6).toUpperCase());
+    if (active !== s || s.pending !== pending) return;
+    if (epoch !== s.epoch) {
+      s.pending = null;
+      return;
+    }
+    if (!granted) {
+      s.link.send({ t: 'deny' });
+      stop('Запрос отклонён', false);
+      return;
+    }
+  }
+  s.pending = null;
+  clearTimeout(s.deadline);
+  uncopy(s);
+  keyboard?.release();
+  s.resume = msg.resume;
+  s.bound = true;
+  s.allowed = true;
+  s.live = false;
+  if (s.block === undefined) s.block = powerSaveBlocker.start('prevent-app-suspension');
+  grace(s);
+  win.setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
+  post('capture', { ice: s.ice, control: s.control, mode: msg.mode, paused: !!s.paused });
+}
+function attach(s) {
+  const link = (s.link = new Link({ role: s.role, key: s.key, secret: s.secret, url: s.url }));
+  link.on('ready', () => {
+    if (active !== s) return;
+    if (s.role === 'host' && !s.allowed) post('waiting', { own: s.own });
+    else if (!s.live) post('status', { text: 'Сервер доступен, жду второй ПК…' });
+  });
+  link.on('state', (text) => {
+    s.prompt?.abort();
+    s.prompt = null;
+    s.bound = false;
+    s.epoch++;
+    s.pending = null;
+    if (active === s) post('status', { text });
+  });
+  link.on('fatal', (text) => {
+    if (active === s) stop(text, false);
+  });
+  link.on('left', () => {
+    if (active !== s) return;
+    s.epoch++;
+    s.prompt?.abort();
+    s.prompt = null;
+    s.bound = false;
+    s.pending = null;
+    if (s.role === 'host' && !s.allowed) return post('waiting', { own: s.own });
+    if (!s.live) post('status', { text: 'Жду повторного подключения…' });
+  });
+  link.on('pair', (ice) => {
+    if (active !== s) return;
+    s.epoch++;
+    s.pending = null;
+    s.bound = false;
+    s.ice = ice;
+    if (s.role === 'view') post('paired', { ice });
+  });
+  link.on('data', (msg) => {
+    if (active !== s) return;
+    if (msg.t === 'bye' && (s.role === 'view' || s.bound || !s.allowed)) return peerEnded(s);
+    if (s.role === 'host' && msg.t === 'request')
+      return void request(s, msg).catch(() => stop('Не удалось подтвердить доступ'));
+    if (s.role === 'view' && msg.t === 'deny') return stop('Подключение отклонено', false);
+    if (s.role === 'host' && (!s.allowed || !s.bound)) return;
+    if (['offer', 'answer', 'ice', 'synced', 'backup', 'chunk', 'ack', 'action'].includes(msg.t))
+      post('signal', { msg });
+  });
+  link.connect();
+}
+async function start(o) {
+  if (active) return 'Сначала отключи текущий сеанс';
+  const s = (active = { role: o.role, epoch: 0 });
+  try {
+    if (o.role === 'host') {
+      s.own = !o.manual && o.own === true;
+      s.control = o.control === true;
+      if (s.control && !keyboard) {
+        try {
+          keyboard = controller();
+        } catch {
+          throw Error('Модуль ввода недоступен. Проверь распаковку архива или отключи управление.');
+        }
+      }
+      if (o.manual) return directStart(s, o);
+      if (s.own) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Личный доступ',
+          message: 'Разрешать вход без подтверждения?',
+          detail:
+            'Любой, у кого есть приглашение, сможет ' +
+            (s.control ? 'управлять этим ПК' : 'видеть экран') +
+            ' до отключения доступа. Используй этот режим только на своём компьютере. Блокировка Windows завершит доступ.',
+          buttons: ['Отмена', 'Включить'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (active !== s) return;
+        if (response !== 1) {
+          stop('', false);
+          return;
+        }
+      }
+      s.secret = token();
+      if (o.internet) {
+        s.url = address(o.url.trim());
+        if (!s.url.startsWith('wss://') || o.key.length < 24)
+          throw Error('Нужны wss://адрес и ключ сервера длиной от 24 символов');
+        s.key = o.key;
+      } else {
+        if (!addresses().includes(o.ip)) throw Error('Выбери IPv4 своей локальной сети');
+        s.url = 'ws://' + o.ip + ':49371';
+        s.key = token();
+        const local = await broker({
+          host: o.ip,
+          port: 49371,
+          admin: s.key,
+          onlyRoom: roomId(s.secret),
+        });
+        if (active !== s) {
+          local.close();
+          return;
+        }
+        s.local = local;
+      }
+      s.invite = 'FD1|' + s.url + '|' + s.secret;
+      if (!s.own)
+        s.deadline = setTimeout(() => {
+          if (active === s) stop('Срок приглашения истёк');
+        }, 600000);
+
+      win.setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
+    } else if (o.role === 'view') {
+      if (o.invite.startsWith('FD2.')) return directStart(s, o);
+      Object.assign(s, parseInvite(o.invite));
+      s.deadline = setTimeout(() => {
+        if (active === s && !s.live) stop('Нет соединения. Проверь приглашение и сеть');
+      }, 90000);
+    } else throw Error('Неверная роль');
+    attach(s);
+  } catch (e) {
+    if (active !== s) return;
+    stop(
+      e.code === 'EADDRINUSE' ? 'Порт 49371 занят, закрой вторую копию программы' : e.message,
+      false,
+    );
+  }
+}
+function valid(e) {
+  return win && !win.isDestroyed() && e.senderFrame === win.webContents.mainFrame;
+}
+ipcMain.handle('init', (e) => valid(e) && { ips: addresses(), hotkey, pauseKey, appVersion });
+ipcMain.handle('directCode', (e, sdp) => {
+  const s = active;
+  if (!valid(e) || !s?.manual || s.invite) return { error: 'Приглашение больше не действует' };
+  try {
+    s.invite = exchange.pack(s.role === 'host' ? 'offer' : 'answer', {
+      sdp,
+      control: s.control,
+      id: s.id,
+    });
+    return { number: s.offer ? exchange.number(s.offer, s.invite) : null };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+ipcMain.handle('acceptDirect', (e, code) => valid(e) && acceptDirect(active, code.trim()));
+ipcMain.on('pause', (e) => {
+  if (valid(e)) pause();
+});
+ipcMain.handle('start', (e, o) => valid(e) && start(o));
+ipcMain.handle('copy', (e) => {
+  const s = active;
+  if (!valid(e) || !s?.invite || s.allowed) return false;
+  clipboard.writeText(s.invite);
+  clearTimeout(s.copyTimer);
+  s.copyTimer = setTimeout(() => uncopy(s), 60000);
+  return true;
+});
+ipcMain.on('stop', (e) => {
+  if (valid(e)) stop();
+});
+ipcMain.on('fullscreen', (e) => {
+  if (valid(e) && active?.role === 'view') win.setFullScreen(!win.isFullScreen());
+});
+ipcMain.on('signal', (e, m) => {
+  const s = active;
+  if (
+    !valid(e) ||
+    !s?.link ||
+    !['request', 'offer', 'answer', 'ice', 'backup', 'chunk', 'ack', 'action'].includes(m?.t)
+  )
+    return;
+  if (s.role === 'view' || (s.allowed && s.bound)) s.link.send(m);
+});
+ipcMain.on('input', (e, m) => {
+  if (valid(e) && active?.allowed && active.control && active.live && !active.paused)
+    keyboard?.input(m);
+});
+ipcMain.on('release', (e) => {
+  if (valid(e)) keyboard?.release();
+});
+ipcMain.on('live', (e, ok) => {
+  const s = active;
+  if (!valid(e) || !s) return;
+  if (s.role === 'host' && !s.allowed) return;
+  s.live = !!ok;
+  if (ok) {
+    clearTimeout(s.grace);
+    clearTimeout(s.directTimer);
+    if (s.manual) uncopy(s);
+    s.grace = null;
+    clearTimeout(s.deadline);
+  } else {
+    keyboard?.release();
+    grace(s);
+  }
+});
+app.whenReady().then(() => {
+  win = new BrowserWindow({
+    width: 1060,
+    height: 710,
+    minWidth: 850,
+    minHeight: 668,
+    backgroundColor: '#101219',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      devTools: !app.isPackaged,
+    },
+  });
+  win.removeMenu();
+  const wc = win.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('unresponsive', () => {
+    if (active) {
+      stop('Программа перестала отвечать');
+      win.destroy();
+    }
+  });
+  wc.on('render-process-gone', () => {
+    stop();
+    app.quit();
+  });
+
+  session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(p === 'display-capture'));
+  session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
+    const s = active;
+    if (!s?.allowed || req.frame !== wc.mainFrame || req.audioRequested) return cb(null);
+    try {
+      s.primary = screen.getPrimaryDisplay().id;
+      const primary = String(s.primary);
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      });
+      const video =
+        sources.find((v) => v.display_id === primary) || (sources.length === 1 ? sources[0] : null);
+      cb(active === s && s.allowed && video ? { video } : null);
+    } catch {
+      cb(null);
+    }
+  });
+  pauseKey = globalShortcut.register('CommandOrControl+Alt+Shift+F10', pause);
+  hotkey = globalShortcut.register(shortcut, () => stop('Доступ отключён горячей клавишей'));
+  for (const name of ['lock-screen', 'suspend'])
+    powerMonitor.on(name, () => stop('Доступ отключён при блокировке или переходе в сон'));
+  screen.on('display-metrics-changed', () => {
+    if (
+      active?.allowed &&
+      active.primary !== undefined &&
+      screen.getPrimaryDisplay().id !== active.primary
+    )
+      stop('Изменился основной экран');
+  });
+  screen.on('display-removed', () => {
+    if (active?.allowed) stop('Изменилась конфигурация экранов');
+  });
+  win.on('close', () => stop());
+  wc.once('did-finish-load', () => {
+    if (!app.isPackaged || process.platform !== 'win32') return;
+    setTimeout(() => {
+      if (!wc.isDestroyed()) updater.store.healthy();
+    }, 3000);
+    setTimeout(checkUpdates, 6500);
+    setInterval(checkUpdates, 6 * 3600000).unref();
+  });
+  win.loadFile('index.html');
+});
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => globalShortcut.unregisterAll());

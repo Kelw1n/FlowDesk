@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>FlowDesk</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="quality.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <svg width="0" height="0" class="icons" aria-hidden="true">
+      <defs>
+        <symbol id="brand" viewBox="0 0 36 36">
+          <rect width="36" height="36" rx="10" fill="#adfa79" stroke="none" />
+          <path d="M8 13h18l-5-5M28 23H10l5 5" stroke="#101411" stroke-width="3.1" />
+        </symbol>
+        <symbol id="monitor" viewBox="0 0 24 24">
+          <rect x="2" y="3" width="20" height="14" rx="2.5" />
+          <path d="M12 17v4m-5 0h10m-7-8h4" />
+        </symbol>
+        <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+        <symbol id="point" viewBox="0 0 24 24">
+          <path d="m3 3 6 18 3-8 9-4Z" />
+          <path d="m15 15 6 6" />
+        </symbol>
+        <symbol id="lock" viewBox="0 0 24 24">
+          <rect x="5" y="10" width="14" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+        </symbol>
+        <symbol id="expand" viewBox="0 0 24 24">
+          <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
+        </symbol>
+      </defs>
+    </svg>
+    <div id="home">
+      <header>
+        <div class="brand">
+          <svg><use href="#brand" /></svg>FlowDesk
+        </div>
+        <button class="pill" id="updates" title="Проверить обновления">v0.2.0</button>
+        <div class="spacer"></div>
+        <span class="status" id="status">Доступ закрыт</span>
+      </header>
+      <main id="start">
+        <section>
+          <div class="cap">
+            <svg><use href="#monitor" /></svg>Этот компьютер
+          </div>
+          <h1>Открыть доступ</h1>
+          <div class="row">
+            <label for="network">Как подключаться</label
+            ><button class="link" id="help">Как это работает?</button>
+          </div>
+          <select id="network">
+            <option value="lan">Локальная сеть</option>
+            <option value="direct">Интернет · по двум кодам</option>
+            <option value="vpn">Интернет · Tailscale</option>
+            <option value="cloud">Свой сервер WSS</option>
+          </select>
+          <div id="manualHint" hidden>
+            Обменяйтесь кодами в личном чате. Для этого способа нужен прямой маршрут между ПК.
+          </div>
+          <div id="local">
+            <div class="row">
+              <label for="ip">Адрес этого ПК</label><button class="link" id="rescan">Обновить</button>
+            </div>
+            <select id="ip"></select>
+          </div>
+          <div id="cloud" hidden>
+            <label for="url">Адрес и ключ сервера</label>
+            <div class="split">
+              <input spellcheck="false" id="url" placeholder="wss://desk.example.org" /><input
+                type="password"
+                id="key"
+                placeholder="Ключ"
+              />
+            </div>
+          </div>
+          <label class="check"
+            ><input type="checkbox" id="control" checked /> Разрешить мышь и клавиатуру</label
+          >
+          <label class="check"
+            ><input type="checkbox" id="own" /> Вход без подтверждения на мой ПК</label
+          >
+          <div class="spacer"></div>
+          <button id="host" class="secondary">Создать приглашение</button>
+        </section>
+        <section>
+          <div class="cap">
+            <svg><use href="#point" /></svg>Другой компьютер
+          </div>
+          <h1>Подключиться</h1>
+          <label for="invite">Приглашение с другого ПК</label>
+          <input
+            id="invite"
+            type="password"
+            maxlength="8000"
+            autocomplete="off"
+            placeholder="Вставь приглашение FD1 или FD2"
+          />
+          <label for="quality">Качество видео</label>
+          <select id="quality">
+            <option value="auto" selected>Авто · до 1080p / 60 FPS</option>
+            <option value="fast">Быстрое · 720p / 60 FPS</option>
+            <option value="normal">Баланс · 1080p / 60 FPS</option>
+            <option value="detail">Детальное · 1440p / 60 FPS</option>
+            <option value="low">Слабая сеть · 720p / 30 FPS</option>
+          </select>
+          <div class="choice">
+            <svg><use href="#monitor" /></svg
+            ><span id="qualityHint"
+              >Если сеть замедлится, программа снизит нагрузку и вернёт качество, когда связь
+              улучшится.</span
+            >
+          </div>
+          <div class="spacer"></div>
+          <button id="join" class="primary">
+            Подключиться <svg><use href="#arrow" /></svg>
+          </button>
+        </section>
+      </main>
+      <main id="lobby" hidden>
+        <section>
+          <div class="cap">
+            <svg><use href="#monitor" /></svg><span id="kind"></span>
+          </div>
+          <h1 id="phase"></h1>
+          <p id="detail"></p>
+          <strong id="verify" hidden></strong>
+          <div id="elapsed" hidden></div>
+          <div id="ownerActions" hidden>
+            <button class="secondary" id="pause">Приостановить показ</button
+            ><small id="pauseHint"></small>
+          </div>
+          <button class="primary" id="copy" hidden>Скопировать приглашение</button>
+          <div id="replyBox" hidden>
+            <label for="reply">Ответ с другого компьютера</label>
+            <input
+              id="reply"
+              type="password"
+              maxlength="8000"
+              autocomplete="off"
+              placeholder="Вставь код FDR"
+            />
+            <div id="replyError" role="alert"></div>
+            <button class="secondary" id="accept">Сверить номер</button>
+          </div>
+          <button class="danger" id="cancel">Отключить</button>
+        </section>
+      </main>
+      <footer>
+        <svg><use href="#lock" /></svg
+        ><span id="note">Передавай приглашение только тому, кому доверяешь.</span>
+        <div class="spacer"></div>
+        <span id="hotkey"></span>
+      </footer>
+    </div>
+    <div id="viewer" hidden>
+      <nav>
+        <span class="status" id="access"></span
+        ><button id="meters" title="Статистика соединения" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M3 19v-3m5 3v-7m5 7V8m5 11V4" /></svg
+          ><span id="stats"></span>
+        </button>
+        <div class="spacer"></div>
+        <select id="profile" aria-label="Качество"></select
+        ><button id="full" title="На весь экран · F11">
+          <svg><use href="#expand" /></svg>
+        </button>
+        <button id="leave" class="danger">Отключиться</button>
+      </nav>
+      <aside id="metrics" hidden>
+        <div class="row">
+          <b>Качество связи</b><button class="link" id="closeMetrics">Закрыть</button>
+        </div>
+        <dl>
+          <dt>Канал</dt>
+          <dd id="route">—</dd>
+          <dt>Видеопоток</dt>
+          <dd id="size">—</dd>
+          <dt>Потери пакетов</dt>
+          <dd id="loss">—</dd>
+          <dt>Декодирование</dt>
+          <dd id="decode">—</dd>
+          <dt>С начала сеанса</dt>
+          <dd id="duration">—</dd>
+        </dl>
+        <div class="row"><span>RTT · 60 секунд</span><strong id="latency">—</strong></div>
+        <canvas width="540" height="128" id="plot"></canvas>
+        <p>RTT измеряет путь туда и обратно. Обновление картинки занимает дополнительное время.</p>
+        <button class="secondary" id="retry">Переподключиться</button>
+      </aside>
+      <div id="stage" tabindex="0">
+        <div id="curtain" hidden>Владелец приостановил показ</div>
+        <video id="video" muted autoplay playsinline></video
+        ><img id="frame" hidden alt="Экран другого ПК" /><span id="recovery" hidden></span>
+      </div>
+    </div>
+    <dialog id="updateDialog">
+      <h2>Обновления FlowDesk</h2>
+      <p id="installed"></p>
+      <p id="updateStatus" role="status">
+        При запуске программа проверяет GitHub Releases. Обновления приложения применяются после
+        перезапуска.
+      </p>
+      <button id="restart" class="primary" hidden>Перезапустить и обновить</button>
+      <button id="getFull" class="secondary" hidden>Открыть GitHub Releases</button>
+      <button id="check" class="secondary">Проверить сейчас</button
+      ><button id="closeUpdate" class="link">Закрыть</button>
+    </dialog>
+    <dialog id="guide">
+      <h2>Как выбрать сеть</h2>
+      <p>
+        <b>Два кода через интернет.</b> Отправь приглашение FD2, получи ответ FDR и сверь номер голосом.
+        Коды содержат сетевые адреса. Доступ открывается после подтверждения. Подходит для разовой
+        помощи. Для поиска маршрута используется STUN Google.
+      </p>
+      <p>
+        <b>В одной сети.</b> Выбери адрес Wi-Fi или Ethernet. Разреши приложению работу в доверенной
+        сети в брандмауэре Windows.
+      </p>
+      <p>
+        <b>Через интернет без своего сервера.</b> Установи Tailscale на оба ПК, соедини их в одной
+        частной сети и выбери его адрес 100.x. Второму участнику достаточно вставить приглашение.
+      </p>
+      <p>
+        <b>Свой сервер.</b> Укажи адрес WSS и ключ из настроек сервера. Для сетей с ограничениями нужен
+        TURN. Инструкция есть в архиве.
+      </p>
+      <button class="secondary" id="done">Понятно</button>
+    </dialog>
+  </body>
+</html>

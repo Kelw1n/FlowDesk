@@ -1,0 +1,123 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { Quality, sampleVideo } = require('../quality.js');
+const { pack, unpack, newId, number } = require('../exchange.cjs');
+const {
+  sha,
+  runtimeID,
+  repository,
+  fetchRelease,
+  newer,
+  policy,
+  verifyManifest,
+} = require('../updates.cjs');
+const payload = Buffer.from('test package');
+const manifest = {
+  product: 'Kelw1n/FlowDesk',
+  target: 'win32-x64',
+  version: '0.3.0',
+  runtime: runtimeID(),
+  size: payload.length,
+  sha256: sha(payload),
+};
+const mockRead = async (url) =>
+  url.endsWith('update.json')
+    ? Buffer.from(JSON.stringify(manifest))
+    : url.endsWith('asar')
+      ? payload
+      : Buffer.from('{}');
+test('manual invitation and response preserve each role and have a shared verification number', () => {
+  const id = newId();
+  const build = (dir) => ({
+    id,
+    control: true,
+    sdp: [
+      'v=0',
+      'm=video 9 UDP/TLS/RTP/SAVPF 96',
+      'a=fingerprint:sha-256 FF',
+      'a=' + dir,
+      'a=candidate:1 1 UDP 42 127.0.0.1 80 typ host',
+      'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+      '',
+    ].join('\r\n'),
+  });
+  const a = pack('offer', build('sendonly')),
+    b = pack('answer', build('recvonly'));
+  assert.equal(unpack('answer', b).id, unpack('offer', a).id);
+  assert.throws(() => unpack('offer', b));
+  assert.throws(() => unpack('answer', b + 'x'));
+  assert.throws(() => unpack('offer', 'FD2.' + 'X'.repeat(8001)));
+  assert.match(number(a, b), /^[A-F0-9]{4} [A-F0-9]{4}$/);
+});
+test('auto mode tolerates spikes and needs a stable recovery window', () => {
+  const q = new Quality();
+  assert.equal(q.observe(0.12, 50, 5), undefined);
+  q.observe(0, 20, 5);
+  q.observe(0.05, 50, 1);
+  q.observe(0.05, 50, 1);
+  assert.equal(q.observe(0.05, 50, 1), 'fast');
+  for (let i = 0; i < 15; i++) assert.equal(q.observe(0, 45, 5), undefined);
+  assert.equal(q.observe(0, 45, 5), 'normal');
+});
+test('statistics use interval deltas', () => {
+  const before = {
+    timestamp: 1000,
+    bytesReceived: 200,
+    packetsReceived: 100,
+    packetsLost: 2,
+    framesDecoded: 1,
+    totalDecodeTime: 0,
+  };
+  const after = {
+    timestamp: 2000,
+    bytesReceived: 125200,
+    packetsReceived: 198,
+    packetsLost: 4,
+    framesDecoded: 11,
+    totalDecodeTime: 0.05,
+  };
+  assert.deepEqual(sampleVideo(after, before), { loss: 0.02, decode: 5, mbps: 1 });
+  assert.equal(sampleVideo(before, after), null);
+});
+test('update signer is restricted to this repository workflow on main', async () => {
+  const valid = 'https://github.com/Kelw1n/FlowDesk/.github/workflows/release.yml@refs/heads/main';
+  assert.match(valid, new RegExp(policy.certificateIdentityURI));
+  assert.doesNotMatch(valid + '-dev', new RegExp(policy.certificateIdentityURI));
+  assert.doesNotMatch(valid.replace('Kelw1n', 'fork'), new RegExp(policy.certificateIdentityURI));
+  await assert.rejects(verifyManifest(payload, {}));
+});
+test('version checks, failed signature and corrupt package block updates', async () => {
+  assert.equal(newer('0.12.0', '0.9.9'), true);
+  assert.equal(newer('../1.0.0', '0.2.0'), false);
+  assert.equal((await fetchRelease('0.4.0', mockRead)).state, 'current');
+  await assert.rejects(fetchRelease('0.2.0', mockRead), /Sigstore/);
+  const tamper = async (url) => (url.endsWith('asar') ? Buffer.from('bad') : mockRead(url));
+  await assert.rejects(
+    fetchRelease('0.2.0', tamper, async () => {}),
+    /mismatch/,
+  );
+});
+test('staged update promotes on healthy start, failed trial rolls back to previous version', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowdesk-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = repository(dir, '0.2.0');
+  assert.equal(store.boot(), dir);
+  store.stage(manifest, payload);
+  assert.equal(store.pending, '0.3.0');
+  const current = store.boot();
+  store.healthy();
+  assert.equal(store.boot(), current);
+  assert.throws(() => store.stage(manifest, payload));
+  const next = Buffer.from('next release'),
+    m = { ...manifest, version: '0.4.0', size: next.length, sha256: sha(next) };
+  store.stage(m, next);
+  assert.notEqual(store.boot(), current);
+  assert.equal(store.boot(), current);
+  assert.throws(() => store.stage(m, next));
+  fs.writeFileSync(current, 'corrupt');
+  assert.equal(store.boot(), dir);
+});
