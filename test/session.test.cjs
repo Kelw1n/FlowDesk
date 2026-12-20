@@ -114,3 +114,33 @@ test('Windows x64 INPUT layout, coordinates, scan codes and release', () => {
   assert.equal(out[2].readUInt32LE(12), 11);
   assert.equal(out[3].readUInt32LE(20), 4);
 });
+test('Cloudflare adapter exposes only temporary credentials and approved TURN addresses', async () => {
+  const { cloudflare } = require('../server/turn.cjs');
+  const issue = cloudflare('key-id', 'server-only', async (uri, options) => {
+    assert.match(uri, /\/key-id\/credentials\/generate-ice-servers$/);
+    assert.equal(options.headers.Authorization, 'Bearer server-only');
+    assert.equal(JSON.parse(options.body).ttl, 14400);
+    return {
+      ok: true,
+      json: async () => ({
+        iceServers: [
+          { urls: ['stun:stun.cloudflare.com:3478'] },
+          {
+            urls: ['turns:turn.cloudflare.com:443?transport=tcp', 'turn:bad.example:443'],
+            username: 'short',
+            credential: 'temporary',
+            ignored: 'server-only',
+          },
+        ],
+      }),
+    };
+  });
+  assert.deepEqual(await issue(), [
+    {
+      urls: ['turns:turn.cloudflare.com:443?transport=tcp'],
+      username: 'short',
+      credential: 'temporary',
+    },
+  ]);
+  await assert.rejects(cloudflare('key-id', 'secret', async () => ({ ok: false }))());
+});

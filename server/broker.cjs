@@ -87,8 +87,19 @@ function broker({ host = '127.0.0.1', port = 8787, admin, onlyRoom, ice = () => 
         send(ws, { t: 'ready' });
         if (room[other]) {
           room.tag = randomBytes(16).toString('hex');
-          for (const peer of [room.host, room.view])
-            send(peer, { t: 'pair', tag: room.tag, ice: ice() });
+          const tag = room.tag;
+          const peers = [room.host, room.view];
+          // A peer may leave or reconnect while the TURN service responds.
+          Promise.all(
+            peers.map(() =>
+              Promise.resolve()
+                .then(ice)
+                .catch(() => []),
+            ),
+          ).then((lists) => {
+            if (room.tag !== tag || room.host !== peers[0] || room.view !== peers[1]) return;
+            peers.forEach((peer, i) => send(peer, { t: 'pair', tag, ice: lists[i] }));
+          });
         }
       } else if (
         m.t === 'packet' &&
