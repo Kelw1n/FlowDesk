@@ -525,7 +525,7 @@ app.whenReady().then(() => {
     setTimeout(checkUpdates, 6500);
     setInterval(checkUpdates, 6 * 3600000).unref();
   });
-  win.loadFile('index.html');
+  win.loadFile(path.join(__dirname, 'index.html'));
 });
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => globalShortcut.unregisterAll());
