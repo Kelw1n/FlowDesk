@@ -47,7 +47,9 @@ function assertBytes(m, b) {
   if (b.length !== m.size || sha(b) !== m.sha256) throw Error('Update payload mismatch');
 }
 async function verifyManifest(data, bundle) {
-  if (!bundle?.messageSignature || bundle.dsseEnvelope || !bundle.verificationMaterial?.certificate)
+  const material = bundle?.verificationMaterial;
+  const leaf = material?.certificate ?? material?.x509CertificateChain?.certificates?.[0];
+  if (!bundle?.messageSignature || bundle.dsseEnvelope || !leaf?.rawBytes)
     throw Error('Expected Sigstore keyless message signature');
   await require('sigstore').verify(bundle, data, policy);
 }
