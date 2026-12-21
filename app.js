@@ -38,6 +38,13 @@ applyTheme(preference('theme') === 'dark');
 const savedQuality = preference('quality');
 if (Object.hasOwn(modes, savedQuality)) $('quality').value = savedQuality;
 let qualityConfirmed = false;
+let frameExpected = 0,
+  lastRepair = 0,
+  lastPresented = 0,
+  paintCallback,
+  replacement,
+  refreshing = false,
+  repairTimer;
 let inputEnabled = true,
   requestedProfile = 'normal',
   tuning = Promise.resolve();
@@ -99,7 +106,7 @@ function notice(message = 'Передавай приглашение тольк�
   $('note').textContent = message;
   $('note').classList.toggle('error', error);
   $('noticeSymbol').setAttribute('href', error ? '#warn' : '#shield');
-  $('fix').hidden = !/^D0[1-4]/.test(message);
+  $('fix').hidden = !/^(D0[1-4]|L0[1-5])/.test(message);
 }
 $('dismiss').onclick = () => notice();
 $('key').oninput = $('url').oninput = () => notice();
@@ -110,7 +117,7 @@ function cancelAction(label, icon = 'close') {
   $('cancelLabel').textContent = label;
   $('stopSymbol').setAttribute('href', '#' + icon);
 }
-function network() {
+function network(reset = false) {
   const v = $('network').value;
   $('manualHint').hidden = v !== 'direct';
   $('ownRow').hidden = $('own').disabled = v === 'direct';
@@ -119,9 +126,11 @@ function network() {
   $('cloud').hidden = v !== 'cloud';
   $('local').hidden = ['cloud', 'direct'].includes(v);
   const old = $('ip').value;
-  const list = ips.filter((ip) => v !== 'vpn' || ip.startsWith('100.'));
-  $('ip').replaceChildren(...list.map((ip) => new Option(ip, ip)));
-  if (list.includes(old)) $('ip').value = old;
+  const list = ips.filter(({ ip }) => v !== 'vpn' || ip.startsWith('100.'));
+  if (v === 'vpn')
+    list.sort((a, b) => Number(/tailscale/i.test(b.name)) - Number(/tailscale/i.test(a.name)));
+  $('ip').replaceChildren(...list.map(({ ip, name }) => new Option(ip + ' · ' + name, ip)));
+  if (!reset && list.some((entry) => entry.ip === old)) $('ip').value = old;
   if (!list.length)
     $('ip').add(new Option(v === 'vpn' ? 'Включи Tailscale на этом ПК' : 'Нет доступных IPv4', ''));
   $('ip').disabled = !list.length;
@@ -142,7 +151,7 @@ $('network').onchange = () => {
   $('key').value = '';
   $('own').checked = false;
   notice();
-  network();
+  network(true);
   refresh();
 };
 $('rescan').onclick = async () => {
@@ -226,6 +235,10 @@ $('retry').onclick = () => {
   toggleStats(false);
   if (!manual && live) setLive(false);
 };
+$('redraw').onclick = () => {
+  toggleStats(false);
+  repairVideo();
+};
 const clock = (sec) =>
   [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60]
     .map((n) => String(n).padStart(2, '0'))
@@ -277,12 +290,15 @@ $('localControl').onclick = () => {
 };
 function privacy(value) {
   paused = value === true;
+  frameExpected = 0;
+  $('redraw').disabled = paused || !live;
   if (role === 'view') {
     $('curtain').hidden = !paused;
     renderInput();
     return;
   }
   if (local) for (const track of local.getVideoTracks()) track.enabled = !paused;
+  if (replacement) replacement.enabled = !paused;
   if (!live) return;
   $('sessionInfo').hidden = false;
   $('grant').textContent = control ? 'Мышь и клавиатура' : 'Только просмотр';
@@ -402,6 +418,13 @@ function start(side) {
 }
 function dispose(all = false) {
   version++;
+  clearTimeout(repairTimer);
+  if (paintCallback != null) video.cancelVideoFrameCallback(paintCallback);
+  paintCallback = undefined;
+  frameExpected = lastRepair = lastPresented = 0;
+  refreshing = false;
+  replacement?.stop();
+  replacement = null;
   tuning = Promise.resolve();
   firstFrame = false;
   $('recovery').hidden = true;
@@ -481,7 +504,10 @@ function fatal(e) {
   api.stop();
   end(reason);
 }
-$('fix').onclick = () => $('guide').showModal();
+$('fix').onclick = () => {
+  if ($('note').textContent.startsWith('L0')) $('lanHelp').open = true;
+  $('guide').showModal();
+};
 $('updates').onclick = () => {
   $('restart').disabled = !!role;
   $('restartHint').hidden = !role || $('restart').hidden;
@@ -573,10 +599,15 @@ api.on((m) => {
     finishManual(m.sdp).catch(fatal);
   }
   if (m.t === 'privacy') privacy(m.paused);
+  if (m.t === 'restored' && live && role === 'host') privacy(paused);
   if (m.t === 'status') {
     if (role === 'host') $('copy').hidden = true;
-    if (!live) msg(m.text);
-    else if (role === 'host') $('detail').textContent = 'Поток активен. ' + m.text;
+    if (!live) {
+      $('verify').hidden = true;
+      msg(m.text);
+      $('detail').textContent = m.detail || '';
+      if (!$('viewer').hidden) $('recovery').textContent = m.text;
+    } else if (role === 'host') $('detail').textContent = m.text;
   }
   if (m.t === 'waiting') {
     dispose(true);
@@ -608,9 +639,10 @@ api.on((m) => {
       $('verify').hidden = false;
       $('verify').textContent = resume.slice(0, 6).toUpperCase();
     }
-    request(!live && !!sid);
+    request(backup || (!live && !!sid));
   }
   if (m.t === 'capture' && role === 'host') {
+    requestedProfile = profile(m.mode);
     ice = m.ice;
     control = m.control;
     paused = m.paused;
@@ -637,6 +669,7 @@ function setLive(ok) {
   live = ok;
   api.live(ok);
   $('retry').disabled = !ok;
+  $('redraw').disabled = !ok || paused;
   $('profile').disabled = !ok || backup;
   if (!ok) {
     $('localControl').disabled = true;
@@ -672,6 +705,7 @@ function setLive(ok) {
   } else {
     $('curtain').hidden = !paused;
     $('retry').hidden = manual;
+    $('redraw').hidden = backup;
     $('profile').hidden = backup;
     $('profile').title = 'Качество видео';
     $('recovery').hidden = backup || firstFrame;
@@ -695,6 +729,15 @@ function setLive(ok) {
   }
 }
 function send(m) {
+  // Expect a visual response to deliberate input, never to an idle desktop.
+  if (
+    role === 'view' &&
+    live &&
+    !paused &&
+    !backup &&
+    ((m.t === 'button' && !m.down) || (m.t === 'key' && m.down) || m.t === 'wheel')
+  )
+    frameExpected ||= Date.now();
   if (backup) {
     api.signal({ t: 'action', sid, m });
     return;
@@ -732,6 +775,10 @@ function received(m, unreliable = false) {
     return;
   }
   if (role !== 'host') return;
+  if (m.t === 'refreshVideo') {
+    refreshCapture().catch(() => {});
+    return;
+  }
   if (m.t === 'quality') {
     requestedProfile = profile(m.mode);
     if (manual) send({ t: 'qualityReceived' });
@@ -783,11 +830,15 @@ function peer(session) {
         e.receiver.jitterBufferTarget = 0;
       } catch {}
     video.srcObject = new MediaStream([e.track]);
-    video.requestVideoFrameCallback(() => {
+    const presented = () => {
       if (p !== pc) return;
       firstFrame = true;
+      lastPresented = Date.now();
+      frameExpected = 0;
       if (live) $('recovery').hidden = true;
-    });
+      paintCallback = video.requestVideoFrameCallback(presented);
+    };
+    paintCallback = video.requestVideoFrameCallback(presented);
     video.play().catch(() => {});
   };
   if (role === 'host') {
@@ -795,6 +846,66 @@ function peer(session) {
     channel(p.createDataChannel('move', { ordered: false, maxRetransmits: 0 }));
   }
   return p;
+}
+// Keep the authenticated channel and the current capture until the replacement succeeds.
+async function refreshCapture() {
+  const p = pc,
+    old = local,
+    generation = version;
+  if (!p || !old || !live || paused || backup || refreshing || Date.now() - lastRepair < 4000) return;
+  const sender = p.getSenders().find((s) => s.track === old.getVideoTracks()[0]);
+  if (!sender) return;
+  refreshing = true;
+  lastRepair = Date.now();
+  let track;
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 60, max: 60 } },
+      audio: false,
+    });
+    track = stream.getVideoTracks()[0];
+    if (p !== pc || old !== local || paused || !live) return;
+    replacement = track;
+    track.contentHint = old.getVideoTracks()[0].contentHint;
+    track.onended = () => {
+      if (local === stream) api.stop();
+    };
+    await sender.replaceTrack(track);
+    if (p !== pc || old !== local) return;
+    local = stream;
+    track = replacement = null;
+    old.getTracks().forEach((t) => t.stop());
+    await tune(requestedProfile);
+  } finally {
+    track?.stop();
+    if (generation === version) {
+      replacement = null;
+      refreshing = false;
+    }
+  }
+}
+function repairVideo() {
+  if (
+    role !== 'view' ||
+    !live ||
+    !pc ||
+    backup ||
+    paused ||
+    chan?.readyState !== 'open' ||
+    Date.now() - lastRepair < 4000
+  )
+    return;
+  lastRepair = Date.now();
+  frameExpected = 0;
+  video.play().catch(() => {});
+  if (control) send({ t: 'release' });
+  send({ t: 'refreshVideo' });
+  $('recovery').textContent = 'Обновляю изображение…';
+  $('recovery').hidden = false;
+  clearTimeout(repairTimer);
+  repairTimer = setTimeout(() => {
+    if (live && !backup && firstFrame) $('recovery').hidden = true;
+  }, 3500);
 }
 function tune(mode) {
   const generation = version;
@@ -1032,6 +1143,9 @@ async function onSignal(m) {
 }
 // Emergency path for VPN adapters without a usable ICE route. One frame in flight.
 function enableBackup() {
+  clearTimeout(repairTimer);
+  if (paintCallback != null) video.cancelVideoFrameCallback(paintCallback);
+  paintCallback = undefined;
   backup = true;
   begin = lastSeen = Date.now();
   const old = pc;
@@ -1061,7 +1175,14 @@ function enableBackup() {
     ctx.drawImage(video, 0, 0, w, h);
     let data = canvas.toDataURL('image/jpeg', 0.65).split(',')[1];
     if (data.length > 160000) data = canvas.toDataURL('image/jpeg', 0.32).split(',')[1];
-    if (data.length > 240000) return;
+    // Keep an entire encrypted frame below the broker's 256 KiB queue limit.
+    while (data.length > 120000 && canvas.width > 320) {
+      canvas.width = Math.floor(canvas.width * 0.75);
+      canvas.height = Math.floor(canvas.height * 0.75);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      data = canvas.toDataURL('image/jpeg', 0.42).split(',')[1];
+    }
+    if (data.length > 120000) return;
     for (let i = 0; i < data.length; i += 40000)
       api.signal({
         t: 'chunk',
@@ -1130,8 +1251,11 @@ async function stats() {
     latestFrame = info.framesDecoded;
     progressAt = Date.now();
   }
-  // A quiet desktop can legitimately stop producing frames. Only react when packets still arrive.
-  if (!manual && !paused && Date.now() - progressAt > 8500 && delta?.mbps > 0.15) setLive(false);
+  // Detect both a stalled decoder and a stalled video element.
+  if (!paused && firstFrame && Date.now() - lastPresented > 3500 && delta?.mbps > 0.15) {
+    if (!manual && Date.now() - progressAt > 8500) setLive(false);
+    else repairVideo();
+  }
 }
 setInterval(() => {
   if (role) updateClock();
@@ -1148,6 +1272,13 @@ setInterval(() => {
   const now = Date.now();
   if (live) {
     if (role === 'view') {
+      if (
+        !paused &&
+        !backup &&
+        ((frameExpected && now - frameExpected > 2200) ||
+          (!firstFrame && now - progressAt > 5000 && lastRepair < progressAt))
+      )
+        repairVideo();
       if (!backup && !paused && !firstFrame && now - progressAt > 12000) {
         if (manual) {
           send({ t: 'hangup' });

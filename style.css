@@ -833,6 +833,7 @@ dd {
 #metrics p {
   font-size: 13px;
 }
+#redraw,
 #retry {
   width: 100%;
   height: 36px;

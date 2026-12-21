@@ -121,11 +121,15 @@ function broker({ host = '127.0.0.1', port = 8787, admin, onlyRoom, ice = () => 
     server.listen(port, host, () =>
       resolve({
         port: server.address().port,
-        close() {
+        close(graceMs = 0) {
           clearInterval(timer);
-          for (const ws of wss.clients) ws.terminate();
-          wss.close();
           server.close();
+          wss.close();
+          const finish = () => {
+            for (const ws of wss.clients) ws.terminate();
+          };
+          if (graceMs) setTimeout(finish, graceMs);
+          else finish();
         },
       }),
     );

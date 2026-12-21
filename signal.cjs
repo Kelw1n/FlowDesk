@@ -65,20 +65,35 @@ function box(secret, role, hostNonce, viewNonce) {
     },
   };
 }
+function linkStatus(local, established, code, error) {
+  if (code === 4009) return 'Место занято. Повторяю подключение…';
+  if (code === 4004) return 'Жду второй ПК…';
+  if (code === 1008) return 'Канал отклонил передачу. Подключаюсь заново…';
+  if (!local)
+    return established ? 'Восстанавливаю связь с сервером…' : 'Сервер WSS не отвечает. Повторяю…';
+  if (error === 'ECONNREFUSED') return 'L01 · Подключение отклонено. Повторяю…';
+  if (['ENETUNREACH', 'EHOSTUNREACH', 'EADDRNOTAVAIL'].includes(error))
+    return 'L03 · Нет маршрута до ПК. Повторяю…';
+  if (error === 'ETIMEDOUT' || !established) return 'L02 · ПК не отвечает. Повторяю…';
+  return 'L05 · Восстанавливаю локальную связь…';
+}
 class Link extends EventEmitter {
   constructor(options) {
     super();
     Object.assign(this, options);
     this.tries = 0;
+    this.local = this.url.startsWith('ws:');
   }
   connect() {
     if (this.closed) return;
     const ws = (this.ws = new WebSocket(this.url, {
+      ...(this.local ? { agent: false, family: 4 } : {}),
       handshakeTimeout: 6500,
       perMessageDeflate: false,
       maxPayload: 65536,
     }));
-    let last = Date.now();
+    let last = Date.now(),
+      failure;
     const watch = setInterval(() => {
       if (Date.now() - last > 14000) ws.terminate();
     }, 2500);
@@ -86,20 +101,23 @@ class Link extends EventEmitter {
     ws.on('open', () =>
       ws.send(JSON.stringify({ role: this.role, id: roomId(this.secret), key: this.key })),
     );
-    ws.on('error', () => ws.terminate());
+    ws.on('error', (err) => {
+      failure = err.code || (err.message.includes('timed out') ? 'ETIMEDOUT' : undefined);
+      ws.terminate();
+    });
     ws.on('close', (code) => {
       clearInterval(watch);
       this.channel = null;
       if (this.closed) return;
-      if (code === 4003) return this.emit('fatal', 'Неверный ключ сервера или приглашение');
-      this.emit(
-        'state',
-        code === 4009
-          ? 'Занято, повторяю…'
-          : code === 4004
-            ? 'Жду второй ПК…'
-            : 'Восстанавливаю связь с сервером…',
-      );
+      if (code === 4003)
+        return this.emit(
+          'fatal',
+          this.local
+            ? 'L04 · Приглашение недействительно. Запроси новое.'
+            : 'Неверный ключ сервера или приглашение',
+        );
+      this.emit('state', linkStatus(this.local, this.established, code, failure));
+      if (this.closed) return;
       this.retry = setTimeout(
         () => this.connect(),
         Math.min(8000, 500 * 2 ** Math.min(4, this.tries++)) + Math.random() * 350,
@@ -111,6 +129,7 @@ class Link extends EventEmitter {
       try {
         const m = JSON.parse(raw);
         if (m.t === 'ready') {
+          this.established = true;
           this.tries = 0;
           this.emit('ready');
           return;

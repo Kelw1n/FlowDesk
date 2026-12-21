@@ -186,3 +186,51 @@ test('preferences remember display choices and ignore invalid quality values', (
   assert.deepEqual(prefs, { quality: 'detail', theme: 'dark' });
   assert.equal(renderer(prefs).element('quality').value, 'detail');
 });
+test('video repair stays inside the live session and never triggers on idle or pointer motion', () => {
+  const { run, sent } = renderer();
+  run(
+    'pc = {}; control = true; video.play=async()=>{}; globalThis.clearTimeout=()=>{}; globalThis.setTimeout=()=>{}',
+  );
+  run("send({t:'ping'});send({t:'move'})");
+  assert.equal(run('frameExpected'), 0);
+  run("send({t:'button',down:false})");
+  assert.ok(run('frameExpected') > 0);
+  for (const blocked of ['paused=true', 'live=false', 'backup=true', 'pc=null']) {
+    run('pc={}; paused=backup=false; live=true;' + blocked + ';repairVideo()');
+  }
+  assert.deepEqual(sent, ['ping', 'button']);
+  run('pc={};manual=true;repairVideo();repairVideo()');
+  assert.deepEqual(sent, ['ping', 'button', 'release', 'refreshVideo']);
+  assert.equal(run('frameExpected'), 0);
+});
+test('a late refresh cannot replace a stopped session or a paused stream', async () => {
+  for (const cancel of ['pc=null;version++', 'paused=true']) {
+    const { run } = renderer();
+    run(`
+      role='host'; let stopped=0, replaced=0, deliver;
+      const activeTrack={}, newTrack={stop(){stopped++}};
+      local={getVideoTracks:()=>[activeTrack]};
+      pc={getSenders:()=>[{track:activeTrack,replaceTrack:async()=>replaced++}]};
+      const navigator={mediaDevices:{getDisplayMedia:()=>new Promise(resolve=>deliver=resolve)}};
+      const result=refreshCapture();
+    `);
+    await run(cancel + ';deliver({getVideoTracks:()=>[newTrack]}); result');
+    assert.equal(run('stopped'), 1);
+    assert.equal(run('replaced'), 0);
+  }
+});
+test('a failed sender refresh keeps the old screen track alive', async () => {
+  const { run } = renderer();
+  await assert.rejects(
+    run(`
+    role='host'; let disposed=false;
+    const activeTrack={}, nextTrack={stop(){disposed=true}};
+    const original=local={getVideoTracks:()=>[activeTrack]};
+    pc={getSenders:()=>[{track:activeTrack,replaceTrack:async()=>{throw Error('capture failed')}}]};
+    const navigator={mediaDevices:{getDisplayMedia:async()=>({getVideoTracks:()=>[nextTrack]})}};
+    refreshCapture()
+  `),
+    /capture failed/,
+  );
+  assert.equal(run('local === original && disposed && !refreshing && !replacement'), true);
+});

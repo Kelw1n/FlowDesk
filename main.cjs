@@ -61,17 +61,25 @@ const post = (t, data = {}) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', { t, ...data });
 };
 function addresses() {
+  return adapters().map((entry) => entry.ip);
+}
+function adapters() {
   try {
-    return [
-      ...new Set(
-        Object.values(os.networkInterfaces())
-          .flat()
-          .filter((i) => !i.internal && privateIP(i.address))
-          .map((i) => i.address),
-      ),
-    ];
+    const choices = new Map();
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      for (const { address: ip, internal } of list || []) {
+        if (internal || !privateIP(ip) || choices.has(ip)) continue;
+        const virtual =
+          /vpn|virtual|vethernet|wsl|docker|tailscale|wireguard|vmware|zerotier|tunnel|wintun/i.test(
+            name,
+          );
+        const rank = ip.startsWith('169.254.') ? 3 : virtual || ip.startsWith('100.') ? 2 : 1;
+        choices.set(ip, { ip, name, rank });
+      }
+    }
+    return [...choices.values()].sort((a, b) => a.rank - b.rank);
   } catch {
-    return process.platform === 'linux' ? ['127.0.0.1'] : [];
+    return process.platform === 'linux' ? [{ ip: '127.0.0.1', name: 'Loopback' }] : [];
   }
 }
 async function uncopy(s) {
@@ -98,6 +106,7 @@ function pause() {
 }
 function reset(s) {
   s.paused = false;
+  clearTimeout(s.dialTimer);
   clearTimeout(s.directTimer);
   s.prompt?.abort();
   s.prompt = null;
@@ -124,7 +133,7 @@ function stop(reason = '', notify = true) {
   if (notify) s.link?.send({ t: 'bye' });
   reset(s);
   s.link?.close();
-  if (s.local) setTimeout(() => s.local.close(), 180);
+  s.local?.close(180);
   if (win && !win.isDestroyed()) {
     win.setFullScreen(false);
     win.setTitle('FlowDesk');
@@ -241,6 +250,7 @@ async function request(s, msg) {
   if (s.allowed && s.live && !msg.restart) {
     s.bound = true;
     s.link.send({ t: 'synced' });
+    post('restored');
     return;
   }
   const pending = (s.pending = Symbol());
@@ -273,18 +283,43 @@ async function request(s, msg) {
 }
 function attach(s) {
   const link = (s.link = new Link({ role: s.role, key: s.key, secret: s.secret, url: s.url }));
+  const target = link.local ? new URL(s.url).host : '';
+  if (target && s.role === 'view') {
+    post('status', { text: 'Подключаюсь к компьютеру…', detail: target });
+    s.dialTimer = setTimeout(() => {
+      if (active === s && !link.established)
+        stop(s.dialError || 'L02 · ПК не отвечает. Проверь адрес и доступность сети.');
+    }, 22000);
+  }
   link.on('ready', () => {
     if (active !== s) return;
+    clearTimeout(s.dialTimer);
     if (s.role === 'host' && !s.allowed) post('waiting', { own: s.own, expires: s.expires });
-    else if (!s.live) post('status', { text: 'Сервер доступен, жду второй ПК…' });
+    else if (!s.live)
+      post('status', {
+        text: target ? 'Связь установлена. Сверяю приглашение…' : 'Сервер доступен, жду второй ПК…',
+      });
   });
   link.on('state', (text) => {
+    if (active !== s) return;
     s.prompt?.abort();
     s.prompt = null;
     s.bound = false;
     s.epoch++;
     s.pending = null;
-    if (active === s) post('status', { text });
+    if (target && s.role === 'host' && !addresses().includes(new URL(s.url).hostname))
+      return stop('L03 · Адрес ПК изменился. Обнови список и создай новое приглашение.');
+    const detail =
+      target && s.role === 'view'
+        ? target +
+          (text.startsWith('L01')
+            ? ' · Проверь, открыто ли приглашение на первом ПК.'
+            : ' · Проверь сеть. В общем Wi-Fi связь между устройствами может быть ограничена.')
+        : '';
+    s.dialError =
+      text.replace(/\. (Повторяю|Повторяю подключение)…$/, '.') +
+      (target ? ' Проверь адрес и приглашение.' : '');
+    post('status', { text, detail });
   });
   link.on('fatal', (text) => {
     if (active === s) stop(text, false);
@@ -297,7 +332,7 @@ function attach(s) {
     s.bound = false;
     s.pending = null;
     if (s.role === 'host' && !s.allowed) return post('waiting', { own: s.own, expires: s.expires });
-    if (!s.live) post('status', { text: 'Жду повторного подключения…' });
+    post('status', { text: 'Жду повторного подключения…' });
   });
   link.on('pair', (ice) => {
     if (active !== s) return;
@@ -414,7 +449,7 @@ function displaySize() {
 }
 ipcMain.handle(
   'init',
-  (e) => valid(e) && { ips: addresses(), hotkey, pauseKey, appVersion, display: displaySize() },
+  (e) => valid(e) && { ips: adapters(), hotkey, pauseKey, appVersion, display: displaySize() },
 );
 // Return only the expected FlowDesk code. Never expose a general clipboard reader.
 ipcMain.handle('pasteCode', async (e, field) => {

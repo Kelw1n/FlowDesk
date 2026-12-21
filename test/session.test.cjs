@@ -144,3 +144,56 @@ test('Cloudflare adapter exposes only temporary credentials and approved TURN ad
   ]);
   await assert.rejects(cloudflare('key-id', 'secret', async () => ({ ok: false }))());
 });
+test(
+  'LAN refusal, automatic retry and immediate port reuse on a new invitation',
+  { timeout: 10000 },
+  async (t) => {
+    const secret = token(),
+      key = token(),
+      options = { admin: key, onlyRoom: roomId(secret), port: 0 };
+    const first = await broker(options);
+    const url = 'ws://127.0.0.1:' + first.port;
+    const host = new Link({ role: 'host', key, url, secret }),
+      view = new Link({ role: 'view', url, secret });
+    first.close(180);
+    let replacement;
+    t.after(() => {
+      host.close();
+      view.close();
+      replacement?.close();
+    });
+    replacement = await broker({ ...options, port: first.port });
+    replacement.close();
+    replacement = null;
+    const failure = once(view, 'state');
+    view.connect();
+    const [message] = await failure;
+    assert.match(message, /^L01/);
+    assert.doesNotMatch(message, /Восстанавливаю|сервер/);
+    replacement = await broker({ ...options, port: first.port });
+    const ready = once(view, 'pair');
+    host.connect();
+    await ready;
+    const lost = once(view, 'state');
+    view.ws.terminate();
+    assert.match((await lost)[0], /^L05/);
+  },
+);
+test(
+  'expired LAN invitation reports a specific error without disclosing the code',
+  { timeout: 5000 },
+  async (t) => {
+    const server = await broker({ admin: token(), onlyRoom: roomId(token()), port: 0 });
+    const secret = token(),
+      view = new Link({ role: 'view', url: 'ws://127.0.0.1:' + server.port, secret });
+    t.after(() => {
+      view.close();
+      server.close();
+    });
+    const fatal = once(view, 'fatal');
+    view.connect();
+    const [message] = await fatal;
+    assert.match(message, /^L04/);
+    assert.equal(message.includes(secret), false);
+  },
+);
