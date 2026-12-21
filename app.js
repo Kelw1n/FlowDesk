@@ -62,47 +62,113 @@ const lobby = (kind, phase, detail) => {
   $('detail').textContent = detail;
   $('copy').hidden = true;
 };
+let installedVersion = '',
+  fullscreen = false,
+  firstFrame = false;
+function notice(message = 'Передавай приглашение только тому, кому доверяешь.', error = false) {
+  $('note').textContent = message;
+  $('note').classList.toggle('error', error);
+  $('noticeSymbol').setAttribute('href', error ? '#warn' : '#shield');
+  $('fix').hidden = !/^D0[1-4]/.test(message);
+}
+function cancelAction(label, icon = 'close') {
+  $('cancelLabel').textContent = label;
+  $('stopSymbol').setAttribute('href', '#' + icon);
+}
 function network() {
   const v = $('network').value;
   $('manualHint').hidden = v !== 'direct';
-  $('own').disabled = v === 'direct';
+  $('ownRow').hidden = $('own').disabled = v === 'direct';
   if (v === 'direct') $('own').checked = false;
   $('cloud').hidden = v !== 'cloud';
   $('local').hidden = ['cloud', 'direct'].includes(v);
+  const old = $('ip').value;
   const list = ips.filter((ip) => v !== 'vpn' || ip.startsWith('100.'));
   $('ip').replaceChildren(...list.map((ip) => new Option(ip, ip)));
+  if (list.includes(old)) $('ip').value = old;
   if (!list.length)
     $('ip').add(new Option(v === 'vpn' ? 'Включи Tailscale на этом ПК' : 'Нет доступных IPv4', ''));
+  $('ip').disabled = !list.length;
   $('host').disabled = !['cloud', 'direct'].includes(v) && !list.length;
 }
 async function refresh() {
   const data = await api.init();
   ips = data.ips;
-  if (!$('updates').classList.contains('new'))
-    $('updates').textContent = 'v' + data.appVersion + ' · Обновления';
-  $('installed').textContent = 'Установлена версия ' + data.appVersion + '.';
+  installedVersion = 'v' + data.appVersion;
+  if (!$('updates').classList.contains('new')) $('version').textContent = installedVersion;
+  $('installed').textContent = installedVersion;
   $('pauseHint').textContent = data.pauseKey ? 'Пауза и продолжение · Ctrl + Alt + Shift + F10' : '';
   network();
-  $('hotkey').textContent = data.hotkey
-    ? 'Остановить · Ctrl + Alt + Shift + F12'
-    : 'Остановка кнопкой в окне';
+  $('hotkey').textContent = data.hotkey ? 'Остановить · Ctrl + Alt + Shift + F12' : '';
 }
-$('network').onchange = $('rescan').onclick = refresh;
+$('network').onchange = () => {
+  $('key').value = '';
+  $('own').checked = false;
+  notice();
+  network();
+  refresh();
+};
+$('rescan').onclick = async () => {
+  $('rescan').disabled = true;
+  try {
+    await refresh();
+    if (!role)
+      notice(ips.length ? 'Список сетевых адресов обновлён.' : 'Нет доступных сетевых адресов.');
+  } finally {
+    $('rescan').disabled = false;
+  }
+};
+function fieldError(field, error = '') {
+  $(field + 'Error').textContent = error;
+  $(field).setAttribute('aria-invalid', String(!!error));
+  if (error) {
+    $(field).focus();
+    $(field).select();
+  }
+}
+for (const [field, button] of [
+  ['invite', 'pasteInvite'],
+  ['reply', 'pasteReply'],
+]) {
+  $(field).setAttribute('aria-describedby', field + 'Error');
+  $(field).oninput = () => fieldError(field);
+  $(button).onclick = async (event) => {
+    if (!event.isTrusted) return;
+    const generation = version;
+    const value = await api.pasteCode(field).catch(() => '');
+    if (generation !== version || !$(field).getClientRects().length) return;
+    if (!value)
+      return fieldError(
+        field,
+        field === 'reply' ? 'Скопируй ответ FDR целиком.' : 'Скопируй приглашение FD1 или FD2 целиком.',
+      );
+    $(field).value = value;
+    fieldError(field);
+    $(field).focus();
+  };
+}
 $('quality').onchange = () => {
   $('qualityHint').textContent = {
-    auto: 'Если сеть замедлится, программа снизит нагрузку и вернёт качество, когда связь улучшится.',
+    auto: 'Качество подстраивается под скорость сети и нагрузку на компьютер.',
     normal: 'Для повседневной работы. До 10 Мбит/с.',
     low: 'Для нестабильного Wi-Fi и мобильной сети. До 1,6 Мбит/с.',
     detail: 'Для мелкого текста и больших экранов. До 18 Мбит/с.',
     fast: 'Приоритет плавности движения. До 4,5 Мбит/с.',
   }[$('quality').value];
 };
+$('quality').onchange();
 $('pause').onclick = () => api.pause();
 $('accept').onclick = async () => {
+  if (!$('reply').value.trim().startsWith('FDR.'))
+    return fieldError('reply', 'Нужен ответ с другого ПК, начинающийся с FDR.');
+  const generation = version;
   $('accept').disabled = true;
-  const error = await api.acceptDirect($('reply').value);
-  $('replyError').textContent = error || '';
-  $('accept').disabled = false;
+  try {
+    const error = await api.acceptDirect($('reply').value);
+    if (generation === version && error) fieldError('reply', error);
+  } finally {
+    $('accept').disabled = false;
+  }
 };
 $('reply').onkeydown = (e) => {
   if (e.key === 'Enter') $('accept').click();
@@ -110,7 +176,8 @@ $('reply').onkeydown = (e) => {
 function toggleStats(open) {
   $('metrics').hidden = !open;
   $('meters').setAttribute('aria-expanded', String(open));
-  if (!open) stage.focus();
+  if (open) $('closeMetrics').focus();
+  else if (role === 'view' && !$('viewer').hidden) stage.focus();
 }
 $('meters').onclick = () => toggleStats($('metrics').hidden);
 $('closeMetrics').onclick = () => toggleStats(false);
@@ -144,7 +211,7 @@ function plot() {
     ctx.lineTo(530 - (historyRTT.length - 1 - i) * 8.8, 115 - (historyRTT[i] / max) * 104);
   ctx.lineWidth = 4;
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#adfa79';
+  ctx.strokeStyle = '#70f5d6';
   ctx.stroke();
   $('latency').textContent = rtt + ' мс';
 }
@@ -152,16 +219,21 @@ function privacy(value) {
   paused = value === true;
   if (role === 'view') {
     $('curtain').hidden = !paused;
+    $('access').textContent = paused ? 'Пауза' : control ? 'Управление' : 'Просмотр';
+    $('access').classList.toggle('wait', paused);
     return;
   }
   if (local) for (const track of local.getVideoTracks()) track.enabled = !paused;
   if (!live) return;
-  $('pause').textContent = paused ? 'Продолжить показ' : 'Приостановить показ';
+  $('home').classList.toggle('paused', paused);
+  $('status').className = 'status on';
+  $('pauseSymbol').setAttribute('href', paused ? '#play' : '#pauseIcon');
+  $('pauseLabel').textContent = paused ? 'Продолжить показ' : 'Приостановить показ';
   $('status').textContent = paused ? 'Пауза' : 'Идёт сеанс';
   msg(paused ? 'Показ на паузе' : control ? 'Компьютером управляют' : 'Экран транслируется');
   $('detail').textContent = paused
     ? 'Гость не видит экран и не может управлять компьютером.'
-    : (backup ? 'Резервная передача. ' : '') + 'Нажми «Отключить», чтобы остановить сеанс.';
+    : (backup ? 'Резервная передача. ' : '') + 'Нажми «Закрыть доступ», чтобы завершить сеанс.';
   send({ t: 'privacy', paused });
 }
 
@@ -170,6 +242,7 @@ $('done').onclick = () => $('guide').close();
 $('profile').innerHTML = $('quality').innerHTML;
 $('profile').onchange = () => {
   adaptive = new Quality();
+  if (!live || backup) return;
   send({ t: 'quality', mode: $('profile').value });
   stage.focus();
 };
@@ -184,28 +257,52 @@ $('invite').onkeydown = (e) => {
 };
 $('cancel').onclick = $('leave').onclick = () => {
   send({ t: 'release' });
-  if ((manual || role === 'host') && live) send({ t: 'hangup' });
+  if ((manual || role === 'host') && (live || started)) send({ t: 'hangup' });
   api.stop();
 };
+function resetCopy() {
+  clearTimeout(copyNotice);
+  $('copySymbol').setAttribute('href', '#copyIcon');
+  $('copyLabel').textContent =
+    manual && role === 'view' ? 'Скопировать ответ' : 'Скопировать приглашение';
+}
 $('copy').onclick = async () => {
-  if (await api.copy()) {
-    $('copy').textContent = 'Скопировано · буфер очистится через минуту';
-    clearTimeout(copyNotice);
-    copyNotice = setTimeout(
-      () =>
-        ($('copy').textContent =
-          manual && role === 'view' ? 'Скопировать ответ' : 'Скопировать приглашение'),
-      3000,
-    );
-  }
+  const generation = version;
+  const ok = await api.copy().catch(() => false);
+  if (generation !== version || $('copy').hidden) return;
+  resetCopy();
+  $('copySymbol').setAttribute('href', ok ? '#checkIcon' : '#warn');
+  $('copyLabel').textContent = ok
+    ? 'Скопировано · буфер очистится через минуту'
+    : 'Не удалось скопировать. Повторить';
+  copyNotice = setTimeout(resetCopy, 3000);
 };
 function start(side) {
   if (role) return;
+  const invite = $('invite').value.trim();
+  if (side === 'view' && !/^(FD1\||FD2\.)/.test(invite))
+    return fieldError(
+      'invite',
+      invite.startsWith('FDR.')
+        ? 'Это ответ FDR. Вставь его на ПК, создавшем приглашение.'
+        : 'Вставь приглашение FD1 или FD2.',
+    );
+  if (side === 'host' && $('network').value === 'cloud') {
+    if (!/^wss:\/\/[^/?#@\s]+\/?$/.test($('url').value.trim())) {
+      notice('Укажи адрес сервера в формате wss://desk.example.org', true);
+      return $('url').focus();
+    }
+    if ($('key').value.length < 24) {
+      notice('Нужен ключ сервера длиной от 24 символов.', true);
+      return $('key').focus();
+    }
+  }
   role = side;
-  manual =
-    role === 'host' ? $('network').value === 'direct' : $('invite').value.trim().startsWith('FD2.');
-  clearTimeout(copyNotice);
-  $('copy').textContent = 'Скопировать приглашение';
+  manual = role === 'host' ? $('network').value === 'direct' : invite.startsWith('FD2.');
+  resetCopy();
+  fieldError('invite');
+  fieldError('reply');
+  cancelAction('Отменить');
   $('replyBox').hidden = $('verify').hidden = $('ownerActions').hidden = true;
   $('reply').value = '';
   $('replyError').textContent = '';
@@ -216,9 +313,8 @@ function start(side) {
   paused = false;
   resume = id();
   $('profile').value = $('quality').value;
-  $('note').classList.remove('error');
-  $('fix').hidden = true;
-  $('note').textContent = 'Не передавай приглашение посторонним.';
+  notice('Не передавай приглашение посторонним.');
+  $('status').className = 'status wait';
   $('verify').textContent = '';
   $('status').textContent = 'Подключение';
   lobby(role === 'view' ? 'Другой компьютер' : 'Этот компьютер', 'Устанавливаю связь…', '');
@@ -229,14 +325,21 @@ function start(side) {
     control: $('control').checked,
     internet: $('network').value === 'cloud',
     url: $('url').value,
-    key: $('key').value,
+    key: role === 'host' && $('network').value === 'cloud' ? $('key').value : '',
     ip: $('ip').value,
-    invite: $('invite').value.trim(),
+    invite: role === 'view' ? invite : '',
   });
   $('invite').value = $('key').value = '';
 }
 function dispose(all = false) {
   version++;
+  firstFrame = false;
+  $('recovery').hidden = true;
+  $('stats').textContent = 'Статистика';
+  for (const key of ['size', 'route', 'loss', 'decode', 'latency']) $(key).textContent = '—';
+  $('plot').getContext('2d').clearRect(0, 0, 540, 128);
+  historyRTT = [];
+  adaptive = new Quality();
   live = false;
   backup = false;
   clearInterval(backupTimer);
@@ -269,6 +372,11 @@ function dispose(all = false) {
 function end(reason) {
   dispose(true);
   role = '';
+  clearTimeout(copyNotice);
+  $('reply').value = '';
+  $('home').classList.remove('paused');
+  $('restartHint').hidden = true;
+  $('restart').disabled = false;
   started = deadline = 0;
   paused = false;
   manual = false;
@@ -280,11 +388,12 @@ function end(reason) {
   $('own').checked = false;
   $('start').hidden = false;
   $('viewer').hidden = $('lobby').hidden = true;
-  $('status').classList.remove('on');
+  $('status').className = 'status';
   $('status').textContent = 'Доступ закрыт';
-  $('note').classList.toggle('error', !!reason);
-  $('note').textContent = reason || 'Сеанс остановлен.';
-  $('fix').hidden = !/^D0[1-4]/.test(reason || '');
+  notice(
+    reason || 'Сеанс остановлен.',
+    !!reason && !['Сеанс завершён', 'Доступ отключён горячей клавишей'].includes(reason),
+  );
   refresh();
 }
 function request(restart = false) {
@@ -301,6 +410,7 @@ function fatal(e) {
 $('fix').onclick = () => $('guide').showModal();
 $('updates').onclick = () => {
   $('restart').disabled = !!role;
+  $('restartHint').hidden = !role || $('restart').hidden;
   $('updateDialog').showModal();
 };
 $('closeUpdate').onclick = () => $('updateDialog').close();
@@ -336,13 +446,23 @@ api.on((m) => {
       $('lastCheck').textContent = 'Последняя проверка · ' + new Date().toLocaleTimeString('ru-RU');
     status.classList.toggle('warn', ['disk', 'signature', 'integrity', 'failed'].includes(m.state));
     $('check').disabled = m.state === 'checking';
+    $('check').hidden = ['dev', 'ready', 'full'].includes(m.state);
+    $('updates').classList.toggle('busy', m.state === 'checking');
     $('restart').hidden = m.state !== 'ready';
     $('restart').disabled = !!role;
+    $('restartHint').hidden = !role || $('restart').hidden;
     $('getFull').hidden = m.state !== 'full';
-    if (['ready', 'full'].includes(m.state)) {
-      $('updates').textContent = 'Обновление · ' + m.version;
-      $('updates').classList.add('new');
-    }
+    const available = ['ready', 'full'].includes(m.state);
+    $('updates').classList.toggle('new', available);
+    $('updateLabel').textContent = available ? 'Обновить' : 'Обновления';
+    $('version').textContent = available ? 'v' + m.version : installedVersion;
+    return;
+  }
+  if (m.t === 'fullscreen') {
+    fullscreen = m.enabled;
+    $('fullscreenSymbol').setAttribute('href', fullscreen ? '#shrink' : '#expand');
+    $('full').title = fullscreen ? 'Выйти из полного экрана · F11' : 'На весь экран · F11';
+    $('full').setAttribute('aria-pressed', String(fullscreen));
     return;
   }
   if (m.t === 'end') {
@@ -357,10 +477,14 @@ api.on((m) => {
     deadline = Date.now() + 180000;
     updateClock();
     msg('Собираю адреса для прямой связи…');
-    setupManual(m).catch(fatal);
+    const generation = version;
+    setupManual(m).catch((e) => {
+      if (generation === version) fatal(e);
+    });
   }
   if (m.t === 'directAnswer') {
     $('replyBox').hidden = $('copy').hidden = true;
+    cancelAction('Остановить подключение');
     $('reply').value = '';
     msg('Проверяю прямой маршрут…');
     deadline = Date.now() + 35000;
@@ -379,9 +503,13 @@ api.on((m) => {
     paused = false;
     started = 0;
     $('ownerActions').hidden = true;
-    if (!m.own && !deadline) deadline = Date.now() + 600000;
+    deadline = m.expires || 0;
+    $('home').classList.remove('paused');
+    resetCopy();
+    cancelAction(m.own ? 'Закрыть доступ' : 'Отозвать приглашение', 'power');
+    $('status').className = 'status';
     updateClock();
-    $('status').textContent = 'Доступ открыт';
+    $('status').textContent = m.own ? 'Личный доступ' : 'Ожидание';
     $('status').classList.add('on');
     lobby(
       'Этот компьютер',
@@ -412,7 +540,13 @@ api.on((m) => {
       'Запускаю трансляцию…',
       control ? 'Разрешено удалённое управление' : 'Разрешён только просмотр',
     );
-    capture(m.mode).catch(fatal);
+    deadline = 0;
+    updateClock();
+    const pendingCapture = capture(m.mode);
+    const generation = version;
+    pendingCapture.catch((e) => {
+      if (generation === version) fatal(e);
+    });
   }
   if (m.t === 'signal')
     onSignal(m.msg).catch((e) => {
@@ -423,16 +557,24 @@ function setLive(ok) {
   if (ok === live) return;
   live = ok;
   api.live(ok);
+  $('retry').disabled = $('profile').disabled = !ok || backup;
   if (!ok) {
     $('ownerActions').hidden = true;
     if (!manual && role === 'view' && sid) {
       recovering = true;
+      $('metrics').hidden = true;
+      $('meters').setAttribute('aria-expanded', 'false');
       begin = Date.now();
       request(true);
     }
     $('recovery').hidden = false;
     $('recovery').textContent = 'Восстанавливаю соединение…';
-    if (role === 'host') msg('Восстанавливаю соединение…');
+    if (role === 'host') {
+      $('status').className = 'status wait';
+      $('status').textContent = 'Повторное подключение';
+      msg('Восстанавливаю соединение…');
+      $('detail').textContent = 'Чтобы прекратить попытки, закрой доступ.';
+    }
     return;
   }
   recovering = false;
@@ -443,11 +585,15 @@ function setLive(ok) {
   $('recovery').hidden = true;
   if (role === 'host') {
     $('replyBox').hidden = $('copy').hidden = true;
+    cancelAction('Закрыть доступ', 'power');
     $('ownerActions').hidden = false;
     privacy(paused);
   } else {
     $('curtain').hidden = !paused;
     $('retry').hidden = manual;
+    $('retry').disabled = false;
+    $('recovery').hidden = backup || firstFrame;
+    $('recovery').textContent = 'Жду первый кадр…';
     if (manual) {
       send({ t: 'quality', mode: $('profile').value });
       const connectedPeer = pc;
@@ -457,10 +603,10 @@ function setLive(ok) {
     }
     $('lobby').hidden = $('home').hidden = true;
     $('viewer').hidden = false;
-    $('access').textContent = control ? 'Управление' : 'Просмотр';
+    privacy(paused);
     $('access').classList.add('on');
     $('profile').disabled = backup;
-    $('stats').textContent = '';
+    $('stats').textContent = 'Статистика';
     stage.focus();
   }
 }
@@ -544,6 +690,11 @@ function peer(session) {
         e.receiver.jitterBufferTarget = 0;
       } catch {}
     video.srcObject = new MediaStream([e.track]);
+    video.requestVideoFrameCallback(() => {
+      if (p !== pc) return;
+      firstFrame = true;
+      if (live) $('recovery').hidden = true;
+    });
     video.play().catch(() => {});
   };
   if (role === 'host') {
@@ -619,7 +770,7 @@ async function setupManual(m) {
     );
     $('verify').hidden = false;
     $('verify').textContent = result.number;
-    $('copy').textContent = 'Скопировать ответ';
+    resetCopy();
   }
   $('copy').hidden = false;
 }
@@ -735,9 +886,13 @@ async function onSignal(m) {
   }
   if (m.t === 'offer' && role === 'view') {
     dispose();
+    if (!$('viewer').hidden) {
+      $('recovery').hidden = false;
+      $('recovery').textContent = 'Подключаю видео…';
+    }
     control = m.control === true;
     msg('Подключаю видео…');
-    $('verify').textContent = '';
+    $('verify').hidden = true;
     $('detail').textContent = '';
     const p = peer(m.sid);
     await remote(p, 'offer', m.sdp);
@@ -817,6 +972,7 @@ function enableBackup() {
   setLive(true);
 }
 function showChunk(m) {
+  if (recovering) return;
   if (typeof m.data !== 'string' || m.data.length > 40000) return;
   if (m.first) parts = '';
   if (parts.length > 200000) return;
@@ -834,7 +990,7 @@ async function stats() {
   const p = pc;
   if (!p || role !== 'view' || !live) return;
   const report = await p.getStats();
-  if (pc !== p) return;
+  if (pc !== p || !live) return;
   let info;
   for (const r of report.values()) {
     if (r.type === 'transport') {
@@ -887,7 +1043,17 @@ setInterval(() => {
   }
   const now = Date.now();
   if (live) {
-    if (role === 'view') plot();
+    if (role === 'view') {
+      if (!backup && !paused && !firstFrame && now - progressAt > 12000) {
+        if (manual) {
+          send({ t: 'hangup' });
+          api.stop();
+          end('D04 · Канал открыт, но видео не пришло. Проверь захват экрана на первом ПК.');
+        } else setLive(false);
+        return;
+      }
+      plot();
+    }
     if (now - lastSeen > 6500) {
       setLive(false);
       begin = now;
@@ -914,7 +1080,7 @@ function position(e, clamp = false) {
   const r = stage.getBoundingClientRect();
   const w = backup ? frame.naturalWidth : video.videoWidth,
     h = backup ? frame.naturalHeight : video.videoHeight;
-  if (!w || !h) return;
+  if (!w || !h || !$('recovery').hidden) return;
   const scale = Math.min(r.width / w, r.height / h);
   let x = (e.clientX - r.left - r.width / 2) / (w * scale) + 0.5,
     y = (e.clientY - r.top - r.height / 2) / (h * scale) + 0.5;
@@ -947,16 +1113,21 @@ stage.onwheel = (e) => {
   if (!paused && control && live && p && e.deltaY)
     send({ t: 'wheel', delta: e.deltaY > 0 ? -120 : 120, ...p });
 };
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if ($('viewer').hidden || (event.code !== 'F11' && event.code !== 'Escape')) return;
+    if (event.code === 'Escape' && $('metrics').hidden && !fullscreen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    if (event.code === 'Escape' && !$('metrics').hidden) toggleStats(false);
+    else $('full').click();
+  },
+  true,
+);
 stage.onkeydown = stage.onkeyup = (e) => {
-  if (e.code === 'Escape' && !$('metrics').hidden) {
-    toggleStats(false);
-    return;
-  }
-  if (e.code === 'F11') {
-    e.preventDefault();
-    if (e.type === 'keydown' && !e.repeat) api.fullscreen();
-    return;
-  }
+  if (e.code === 'F11' || !$('recovery').hidden) return;
   if (!control || paused || !live) return;
   e.preventDefault();
   send({ t: 'key', code: e.code, down: e.type === 'keydown' });
@@ -968,3 +1139,87 @@ stage.onblur =
       if (role === 'view' && live) send({ t: 'release' });
     };
 refresh();
+
+// Render once, so the idle window and a captured host desktop need no animation loop.
+function drawSignal(canvas) {
+  const ctx = canvas.getContext('2d');
+  ctx.scale(2, 2);
+  let seed = 488;
+  const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const glow = (x, y, r, color) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, color);
+    g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  };
+  ctx.globalCompositeOperation = 'lighter';
+  glow(412, 103, 112, '#00cbf824');
+  glow(672, 67, 133, '#6f43fc31');
+  for (let i = 0; i < 620; i++) {
+    ctx.fillStyle = 'rgba(153,205,252,' + rand() * 0.36 + ')';
+    const r = rand() * 1.6;
+    ctx.fillRect(rand() * 860, rand() * 157, r, r);
+  }
+  const gradient = ctx.createLinearGradient(170, 0, 860, 0);
+  for (const [x, c] of [
+    [0, '#2bf7dc'],
+    [0.28, '#20e5d3'],
+    [0.51, '#359cfb'],
+    [0.76, '#9072ff'],
+    [1, '#c667f7'],
+  ])
+    gradient.addColorStop(x, c);
+  ctx.strokeStyle = ctx.fillStyle = gradient;
+  function wave(x, t) {
+    return (
+      101 +
+      Math.sin(x * 0.013 + 2 * t) * 19 -
+      Math.exp(-(((x - 393 - 88 * t) / 98) ** 2)) * (53 - 80 * t) +
+      Math.exp(-(((x - 540 + 65 * t) / 78) ** 2)) * (17 - 56 * t) -
+      Math.exp(-(((x - 676 - 95 * t) / 100) ** 2)) * (85 - 98 * t) +
+      12 * t
+    );
+  }
+  for (let i = 0; i <= 52; i++) {
+    const t = i / 52;
+    ctx.beginPath();
+    for (let x = 0; x <= 860; x += 2) ctx.lineTo(x, wave(x, t));
+    ctx.lineWidth = i === 0 ? 1.4 : 0.65;
+    ctx.globalAlpha = i === 0 ? 0.85 : 0.22 - 0.16 * t;
+    ctx.stroke();
+    ctx.globalAlpha = 0.72 - 0.35 * t;
+    const r = i % 6 === 0 ? 1.45 : 0.95;
+    for (let x = 0; x <= 860; x += 5) ctx.fillRect(x + (i % 5), wave(x + (i % 5), t), r, r);
+  }
+  for (let i = 0; i < 1300; i++) {
+    const x = rand() * 860;
+    ctx.globalAlpha = rand() * 0.78;
+    ctx.fillRect(x, wave(x, rand()) + (rand() - 0.5) * 56, 1.3, 1.3);
+  }
+  ctx.globalAlpha = 1;
+  for (const [x, t] of [
+    [297, 0],
+    [399, 0],
+    [467, 0.68],
+    [544, 0.23],
+    [627, 0.4],
+    [693, 0],
+    [785, 0.32],
+  ]) {
+    const y = wave(x, t);
+    glow(x, y, 24, x < 510 ? '#2fffee80' : '#8666ff9e');
+    glow(x, y, 6, '#acddff');
+    ctx.fillStyle = '#edffff';
+    ctx.beginPath();
+    ctx.arc(x, y, 2, 0, 2 * Math.PI);
+    ctx.fill();
+    if (t === 0) {
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, 2 * Math.PI);
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+  }
+}
+drawSignal($('wave'));

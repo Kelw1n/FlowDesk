@@ -1,0 +1,106 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { createRequire } = require('node:module');
+const root = path.join(__dirname, '..');
+
+test('every renderer control and SVG reference points to a unique element', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  const all = new Set(ids);
+  assert.equal(ids.length, all.size);
+  for (const [, id] of js.matchAll(/\$\('([^']+)'\)/g)) assert.ok(all.has(id), id);
+  for (const [, id] of html.matchAll(/(?:href="#|for="|aria-labelledby=")([^"]+)"/g))
+    assert.ok(all.has(id), id);
+});
+
+// Load the real IPC handlers against an asynchronous clipboard, without starting Electron.
+function harness() {
+  const handlers = new Map();
+  const frame = {};
+  const event = { senderFrame: frame };
+  let focused = true;
+  let value = '';
+  const electron = {
+    app: { getAppPath: () => root, whenReady: () => new Promise(() => {}), on() {} },
+    ipcMain: { on() {}, handle: (key, handler) => handlers.set(key, handler) },
+    clipboard: {
+      async readText() {
+        return value;
+      },
+      async writeText(text) {
+        value = text;
+      },
+      async clear() {
+        value = '';
+      },
+    },
+  };
+  const entry = path.join(root, 'main.cjs');
+  const load = createRequire(entry);
+  const context = vm.createContext({
+    require: (name) => (name === 'electron' ? electron : load(name)),
+    console,
+    clearTimeout,
+    setTimeout: () => ({}),
+    testWindow: {
+      isFocused: () => focused,
+      isDestroyed: () => false,
+      webContents: { mainFrame: frame },
+    },
+  });
+  vm.runInContext(fs.readFileSync(entry, 'utf8') + '\nwin=testWindow;', context);
+  return {
+    setFocus(flag) {
+      focused = flag;
+    },
+    setSession(session) {
+      context.testSession = session;
+      vm.runInContext('active=testSession', context);
+    },
+    paste: (field) => handlers.get('pasteCode')(event, field),
+    copy: () => handlers.get('copy')(event),
+    uncopy: () => vm.runInContext('uncopy(active)', context),
+    clipboard: electron.clipboard,
+  };
+}
+test('paste is limited to the expected code, focused window and current session', async () => {
+  const h = harness();
+  for (const [text, expected] of [
+    ['ordinary text', ''],
+    ['FDR.answer', ''],
+    ['FD1|bad', ''],
+    ['FD2.' + 'X'.repeat(8000), ''],
+    [' FD2.code ', 'FD2.code'],
+  ]) {
+    await h.clipboard.writeText(text);
+    assert.equal(await h.paste('invite'), expected);
+  }
+  h.setFocus(false);
+  assert.equal(await h.paste('invite'), '');
+  h.setFocus(true);
+  const pending = h.paste('invite');
+  h.setSession({ role: 'host', manual: true });
+  assert.equal(await pending, '');
+  assert.equal(await h.paste('reply'), '');
+  await h.clipboard.writeText('FDR.answer');
+  assert.equal(await h.paste('reply'), 'FDR.answer');
+  h.setSession({ role: 'host', manual: true, allowed: true });
+  assert.equal(await h.paste('reply'), '');
+});
+test('clipboard cleanup only clears the code that was copied', async () => {
+  const h = harness();
+  h.setSession({ role: 'host', manual: true, invite: 'FD2.example' });
+  assert.equal(await h.copy(), true);
+  assert.equal(await h.clipboard.readText(), 'FD2.example');
+  await h.uncopy();
+  assert.equal(await h.clipboard.readText(), '');
+  await h.copy();
+  await h.clipboard.writeText('new user text');
+  await h.uncopy();
+  assert.equal(await h.clipboard.readText(), 'new user text');
+});

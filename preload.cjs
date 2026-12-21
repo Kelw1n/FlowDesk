@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('desk', {
   downloadPage: () => ipcRenderer.send('downloadPage'),
   init: () => ipcRenderer.invoke('init'),
   start: (options) => ipcRenderer.invoke('start', options),
+  pasteCode: (field) => ipcRenderer.invoke('pasteCode', field),
   copy: () => ipcRenderer.invoke('copy'),
   directPhase: (phase) => ipcRenderer.send('directPhase', phase),
   directCode: (sdp) => ipcRenderer.invoke('directCode', sdp),

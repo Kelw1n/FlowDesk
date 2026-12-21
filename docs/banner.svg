@@ -1,25 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="336" viewBox="0 0 1280 336" role="img" aria-label="FlowDesk — управление компьютером на расстоянии">
 <defs>
- <linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#1b2b26"/><stop offset="1" stop-color="#101217"/></linearGradient>
- <pattern id="grid" width="27" height="27" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.25" fill="#455049"/></pattern>
- <linearGradient id="line"><stop stop-color="#affd80"/><stop offset="1" stop-color="#72dcd4"/></linearGradient>
+ <linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#112835"/><stop offset="1" stop-color="#101329"/></linearGradient>
+ <pattern id="grid" width="27" height="27" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.25" fill="#596397"/></pattern>
+ <linearGradient id="line"><stop stop-color="#70f5d6"/><stop offset="1" stop-color="#b4a1ff"/></linearGradient>
 </defs>
 <rect width="1280" height="336" rx="26" fill="url(#bg)"/>
 <rect width="590" height="296" x="669" y="20" rx="20" fill="url(#grid)" opacity=".67"/>
 <g transform="translate(68 70)">
- <rect width="89" height="89" rx="24" fill="#adfa79"/>
- <path d="M20 33h44L51 20m18 36H25l13 13" fill="none" stroke="#111716" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
+ <rect width="89" height="89" rx="24" fill="#70f5d6"/>
+ <path d="M20 33h44L51 20m18 36H25l13 13" fill="none" stroke="#08151b" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
 </g>
 <g font-family="Segoe UI,Arial,sans-serif">
  <text x="183" y="141" font-size="81" font-weight="700" letter-spacing="-4" fill="#f2f6f5">FlowDesk</text>
  <text x="69" y="217" font-size="29" fill="#c6d0cc">Удалённый доступ к компьютеру</text>
- <text x="70" y="267" font-size="17" font-weight="600" letter-spacing="3.5" fill="#adfa79">WINDOWS  x64    /    WebRTC</text>
+ <text x="70" y="267" font-size="17" font-weight="600" letter-spacing="3.5" fill="#70f5d6">WINDOWS  x64    /    WebRTC</text>
 </g>
-<g fill="#191f22" stroke-linejoin="round" stroke-linecap="round" stroke-width="3">
- <g stroke="#697c74"><rect x="735" y="62" width="285" height="162" rx="14"/><path d="M877 225v24m-42 0h84"/></g>
- <rect x="753" y="80" width="249" height="126" rx="7" fill="#22342c"/>
- <g stroke="#8ba89c"><rect x="978" y="119" width="223" height="135" rx="13"/><path d="M953 265h273l-16 13H969Z"/></g>
- <rect x="994" y="135" width="191" height="103" rx="6" fill="#142324"/>
+<g fill="#101725" stroke-linejoin="round" stroke-linecap="round" stroke-width="3">
+ <g stroke="#457884"><rect x="735" y="62" width="285" height="162" rx="14"/><path d="M877 225v24m-42 0h84"/></g>
+ <rect x="753" y="80" width="249" height="126" rx="7" fill="#102633"/>
+ <g stroke="#8277ba"><rect x="978" y="119" width="223" height="135" rx="13"/><path d="M953 265h273l-16 13H969Z"/></g>
+ <rect x="994" y="135" width="191" height="103" rx="6" fill="#171a31"/>
  <path d="M800 127h112c52 0 50 62 100 62h113m-25-24 25 24-25 24" fill="none" stroke="url(#line)" stroke-width="8"/>
- <circle cx="800" cy="127" r="12" fill="#adfa79"/>
+ <circle cx="800" cy="127" r="12" fill="#70f5d6"/>
 </g></svg>

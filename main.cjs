@@ -74,8 +74,15 @@ function addresses() {
     return process.platform === 'linux' ? ['127.0.0.1'] : [];
   }
 }
-function uncopy(s) {
-  if (s.invite && clipboard.readText() === s.invite) clipboard.clear();
+async function uncopy(s) {
+  if (!s.invite) return;
+  const stamp = s.copyStamp;
+  try {
+    const current = await clipboard.readText();
+    if (stamp === s.copyStamp && current === s.invite) await clipboard.clear();
+  } catch {
+    // The clipboard can be locked by another process during shutdown.
+  }
 }
 function pause() {
   const s = active;
@@ -268,7 +275,7 @@ function attach(s) {
   const link = (s.link = new Link({ role: s.role, key: s.key, secret: s.secret, url: s.url }));
   link.on('ready', () => {
     if (active !== s) return;
-    if (s.role === 'host' && !s.allowed) post('waiting', { own: s.own });
+    if (s.role === 'host' && !s.allowed) post('waiting', { own: s.own, expires: s.expires });
     else if (!s.live) post('status', { text: 'Сервер доступен, жду второй ПК…' });
   });
   link.on('state', (text) => {
@@ -289,7 +296,7 @@ function attach(s) {
     s.prompt = null;
     s.bound = false;
     s.pending = null;
-    if (s.role === 'host' && !s.allowed) return post('waiting', { own: s.own });
+    if (s.role === 'host' && !s.allowed) return post('waiting', { own: s.own, expires: s.expires });
     if (!s.live) post('status', { text: 'Жду повторного подключения…' });
   });
   link.on('pair', (ice) => {
@@ -370,10 +377,12 @@ async function start(o) {
         s.local = local;
       }
       s.invite = 'FD1|' + s.url + '|' + s.secret;
-      if (!s.own)
+      if (!s.own) {
+        s.expires = Date.now() + 600000;
         s.deadline = setTimeout(() => {
           if (active === s) stop('Срок приглашения истёк');
         }, 600000);
+      }
 
       win.setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
     } else if (o.role === 'view') {
@@ -387,7 +396,11 @@ async function start(o) {
   } catch (e) {
     if (active !== s) return;
     stop(
-      e.code === 'EADDRINUSE' ? 'Порт 49371 занят, закрой вторую копию программы' : e.message,
+      e.code === 'ERR_INVALID_URL'
+        ? 'Проверь адрес сервера в приглашении.'
+        : e.code === 'EADDRINUSE'
+          ? 'Порт 49371 занят, закрой вторую копию программы'
+          : e.message,
       false,
     );
   }
@@ -396,6 +409,18 @@ function valid(e) {
   return win && !win.isDestroyed() && e.senderFrame === win.webContents.mainFrame;
 }
 ipcMain.handle('init', (e) => valid(e) && { ips: addresses(), hotkey, pauseKey, appVersion });
+// Return only the expected FlowDesk code. Never expose a general clipboard reader.
+ipcMain.handle('pasteCode', async (e, field) => {
+  if (!valid(e) || !win.isFocused()) return '';
+  const reply = active?.manual && active.role === 'host' && !active.allowed && field === 'reply';
+  if (!reply && (active || field !== 'invite')) return '';
+  const session = active;
+  const value = (await clipboard.readText()).trim();
+  if (active !== session || !valid(e) || !win.isFocused() || active?.allowed) return '';
+  if (value.length > 8000) return '';
+  if (reply) return /^FDR\.[\w-]+$/.test(value) ? value : '';
+  return /^(FD2\.[\w-]+|FD1\|[^|\s]{6,260}\|[\w-]{43})$/.test(value) ? value : '';
+});
 ipcMain.handle('directCode', (e, sdp) => {
   const s = active;
   if (!valid(e) || !s?.manual || s.invite) return { error: 'Приглашение больше не действует' };
@@ -419,10 +444,16 @@ ipcMain.on('pause', (e) => {
   if (valid(e)) pause();
 });
 ipcMain.handle('start', (e, o) => valid(e) && start(o));
-ipcMain.handle('copy', (e) => {
+ipcMain.handle('copy', async (e) => {
   const s = active;
   if (!valid(e) || !s?.invite || s.allowed) return false;
-  clipboard.writeText(s.invite);
+  const stamp = (s.copyStamp = Symbol());
+  await clipboard.writeText(s.invite);
+  if (stamp !== s.copyStamp) return false;
+  if (active !== s || s.allowed) {
+    await uncopy(s);
+    return false;
+  }
   clearTimeout(s.copyTimer);
   s.copyTimer = setTimeout(() => uncopy(s), 60000);
   return true;
@@ -467,12 +498,13 @@ ipcMain.on('live', (e, ok) => {
   }
 });
 app.whenReady().then(() => {
+  require('electron').nativeTheme.themeSource = 'dark';
   win = new BrowserWindow({
-    width: 1060,
-    height: 710,
+    width: 1100,
+    height: 760,
     minWidth: 850,
     minHeight: 668,
-    backgroundColor: '#101219',
+    backgroundColor: '#080c15',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -484,6 +516,8 @@ app.whenReady().then(() => {
     },
   });
   win.removeMenu();
+  win.on('enter-full-screen', () => post('fullscreen', { enabled: true }));
+  win.on('leave-full-screen', () => post('fullscreen', { enabled: false }));
   const wc = win.webContents;
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   wc.on('will-navigate', (e) => e.preventDefault());
