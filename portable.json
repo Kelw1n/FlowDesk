@@ -1,0 +1,17 @@
+{
+  "appId": "io.github.kelw1n.flowdesk",
+  "electronVersion": "45.8.2",
+  "directories": { "output": "dist" },
+  "win": {
+    "target": "portable",
+    "executableName": "FlowDesk",
+    "signAndEditExecutable": false
+  },
+  "portable": {
+    "artifactName": "FlowDesk.exe",
+    "unpackDirName": true,
+    "requestExecutionLevel": "user"
+  },
+  "compression": "normal",
+  "npmRebuild": false
+}

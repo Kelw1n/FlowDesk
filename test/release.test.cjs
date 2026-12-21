@@ -133,12 +133,12 @@ test('staged update promotes on healthy start, failed trial rolls back to previo
   fs.writeFileSync(current, 'corrupt');
   assert.equal(store.boot(), dir);
 });
-test('a stale latest redirect is checked against the release API and the signed versioned manifest', async () => {
+test('only fetch the signed update tag matching the latest published release', async () => {
   const read = async (url) => {
-    if (url.includes('/latest/download/')) {
-      assert.match(url, /\?check=\d+$/);
-      return Buffer.from(JSON.stringify({ ...manifest, version: '0.2.1' }));
-    }
+    if (!url.includes('api.github.com'))
+      assert.ok(
+        url.startsWith('https://raw.githubusercontent.com/Kelw1n/FlowDesk/refs/tags/ota-v0.3.0/'),
+      );
     return mockRead(url);
   };
   let checked = 0;
@@ -151,7 +151,7 @@ test('a stale latest redirect is checked against the release API and the signed 
   assert.deepEqual(r.payload, payload);
   await assert.rejects(
     fetchRelease('0.2.1', async (url) =>
-      url.includes('api.github.com') ? Buffer.from('{"tag_name":"v0.4.0"}') : read(url),
+      url.includes('api.github.com') ? Buffer.from('{"tag_name":"v0.4.0"}') : mockRead(url),
     ),
     /Unexpected release/,
   );
@@ -168,4 +168,11 @@ test('route diagnostics distinguish STUN, connectivity, transport and capture wi
   assert.match(failure(local, mapped, 'transport'), /^D03/);
   assert.match(failure(local, local, 'capture'), /^D04/);
   assert.doesNotMatch(failure(local, mapped, 'route'), /192\.168|203\.0/);
+});
+test('sustained packet loss can lower quality while the decoder is stalled', () => {
+  const q = new Quality();
+  assert.equal(q.observe(0.1, 50, null), undefined);
+  assert.equal(q.observe(0.1, 50, null), undefined);
+  assert.equal(q.observe(0.1, 50, null), 'fast');
+  for (let i = 0; i < 20; i++) assert.equal(q.observe(null, 0, null), undefined);
 });

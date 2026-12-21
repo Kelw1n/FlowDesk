@@ -1,5 +1,5 @@
 'use strict';
-const WebSocket = require('ws');
+const WebSocket = require('./deps.cjs')('ws');
 const { EventEmitter } = require('node:events');
 const { createHash, hkdfSync, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const { isIPv4 } = require('node:net');
@@ -81,6 +81,7 @@ class Link extends EventEmitter {
   constructor(options) {
     super();
     Object.assign(this, options);
+    if (this.quick) this.identity = require('./quick.cjs').identity();
     this.tries = 0;
     this.local = this.url.startsWith('ws:');
   }
@@ -88,7 +89,7 @@ class Link extends EventEmitter {
     if (this.closed) return;
     const ws = (this.ws = new WebSocket(this.url, {
       ...(this.local ? { agent: false, family: 4 } : {}),
-      handshakeTimeout: 6500,
+      handshakeTimeout: this.quick && !this.local ? 12000 : 6500,
       perMessageDeflate: false,
       maxPayload: 65536,
     }));
@@ -109,6 +110,13 @@ class Link extends EventEmitter {
       clearInterval(watch);
       this.channel = null;
       if (this.closed) return;
+      if (this.quick && !this.established && (code === 4004 || code === 4009 || code === 4003))
+        return this.emit(
+          'fatal',
+          code === 4009
+            ? 'Этот ID занят. Попроси владельца создать новый.'
+            : 'ID не найден. Проверь цифры и срок действия.',
+        );
       if (code === 4003)
         return this.emit(
           'fatal',
@@ -145,14 +153,31 @@ class Link extends EventEmitter {
           this.channel = null;
           this.ice = this.url.startsWith('wss:') && Array.isArray(m.ice) ? m.ice : [];
           this.nonce = randomBytes(32).toString('hex');
-          this.raw(this.nonce);
+          this.raw(this.quick ? this.nonce + '.' + this.identity.key : this.nonce);
           return;
         }
         if (m.t !== 'packet' || !this.tag || m.tag !== this.tag) return;
         if (!this.channel) {
-          if (!/^[a-f0-9]{64}$/.test(m.body)) throw Error('Invalid challenge');
-          const nonces = this.role === 'host' ? [this.nonce, m.body] : [m.body, this.nonce];
-          this.channel = box(this.secret, this.role, ...nonces);
+          const pieces = typeof m.body === 'string' ? m.body.split('.') : [];
+          const [nonce, remote] = pieces;
+          if (pieces.length !== (this.quick ? 2 : 1) || !/^[a-f0-9]{64}$/.test(nonce))
+            throw Error('Invalid challenge');
+          const nonces = this.role === 'host' ? [this.nonce, nonce] : [nonce, this.nonce];
+          let secret = this.secret;
+          if (this.quick) {
+            if (this.pinned && this.pinned !== remote)
+              return this.emit('fatal', 'Участник изменился. Создай новый ID и снова сверь номер.');
+            const keys = this.identity.derive(remote, this.secret, ...nonces);
+            this.remoteKey = remote;
+            this.check = keys.check;
+            secret = keys.secret;
+            if (!this.local)
+              this.ice = [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun.cloudflare.com:3478' },
+              ];
+          }
+          this.channel = box(secret, this.role, ...nonces);
           this.send({ t: 'hello' });
           return;
         }

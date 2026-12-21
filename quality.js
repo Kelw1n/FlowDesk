@@ -8,13 +8,14 @@ class Quality {
     this.cooldown = 0;
   }
   observe(loss, rtt, decode) {
-    if (![loss, rtt, decode].every(Number.isFinite)) return;
+    if (![loss, rtt, decode].some(Number.isFinite)) return;
     if (this.cooldown > 0) {
       this.cooldown--;
       return;
     }
     const poor = loss >= 0.035 || rtt > 185 || decode > 24;
-    const healthy = loss < 0.008 && rtt < 105 && decode < 13;
+    const healthy =
+      [loss, rtt, decode].every(Number.isFinite) && loss < 0.008 && rtt < 105 && decode < 13;
     this.bad = poor ? this.bad + 1 : 0;
     this.good = healthy ? this.good + 1 : 0;
     const delta = this.bad >= 3 ? -1 : this.good >= 12 ? 1 : 0;

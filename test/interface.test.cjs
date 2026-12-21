@@ -234,3 +234,39 @@ test('a failed sender refresh keeps the old screen track alive', async () => {
   );
   assert.equal(run('local === original && disposed && !refreshing && !replacement'), true);
 });
+test('a repair timeout never grants input over an old image', () => {
+  const { run, element } = renderer();
+  run(`
+    pc={}; manual=control=firstFrame=true;
+    video.play=async()=>{};
+    globalThis.clearTimeout=()=>{};
+    globalThis.setTimeout=f=>{globalThis.expire=f};
+    repairVideo();expire();
+  `);
+  assert.equal(run('maySendInput()'), false);
+  assert.match(element('recovery').textContent, /Нет нового кадра/);
+  run('presentedFrame()');
+  assert.equal(run('maySendInput()'), true);
+  assert.equal(run('repairCount'), 1);
+});
+test('a pending or stale JPEG decode does not send an acknowledgement', async () => {
+  const { run } = renderer();
+  run(`
+    let resolve,acks=0;
+    backup=true;
+    api.signal=()=>acks++;
+    class Image {
+      naturalWidth=100;
+      naturalHeight=100;
+      decode(){return new Promise(f=>{resolve=f})}
+    }
+    const chunk={first:true,last:true,data:"AA=="};
+    const old=showChunk(chunk);
+  `);
+  assert.equal(run('acks'), 0);
+  await run('paused=true; resolve();old');
+  assert.equal(run('acks'), 0);
+  await run('paused=false;const fresh=showChunk(chunk); resolve();fresh');
+  assert.equal(run('acks'), 1);
+  assert.equal(run('painted'), 1);
+});

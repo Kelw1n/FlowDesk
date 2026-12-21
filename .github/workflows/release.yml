@@ -10,6 +10,8 @@ on:
       - "*.css"
       - "*.html"
       - Build.ps1
+      - portable.json
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -62,10 +64,34 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           node scripts/release.cjs --sign
           if ($LASTEXITCODE) { exit 1 }
-      - name: Publish stable download and update files
+      - name: Confirm the portable EXE opens a window on Windows
+        if: env.PUBLISHED != 'yes'
+        shell: pwsh
+        run: |
+          $launcher = Start-Process -FilePath (Resolve-Path .\dist\FlowDesk.exe) -PassThru
+          $deadline = (Get-Date).AddSeconds(65)
+          $window = $null
+          do {
+            Start-Sleep -Milliseconds 500
+            $window = Get-Process -Name FlowDesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FlowDesk" -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+          } until ($window -or $launcher.HasExited -or (Get-Date) -ge $deadline)
+          if (!$window) { throw 'FlowDesk window not found' }
+          Start-Sleep -Seconds 2
+          if ($window.HasExited -or !$window.Responding) { throw 'Window not responding' }
+          $null = $window.CloseMainWindow()
+          if (!$launcher.WaitForExit(20000)) { throw 'Portable launcher failed to exit' }
+          if ($launcher.ExitCode -ne 0) { throw "Exit code $($launcher.ExitCode)" }
+      - name: Publish signed update and portable executable
         if: env.PUBLISHED != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release create "$TAG" dist/FlowDesk-Win64.zip dist/FlowDesk.asar dist/update.json dist/update.sigstore.json --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "Windows x64. Скачай FlowDesk-Win64.zip, распакуй и открой FlowDesk.exe. Остальные файлы нужны для автообновления."
+          set -euo pipefail
+          feed="$RUNNER_TEMP/flowdesk-ota"
+          git init -q "$feed"
+          cp dist/FlowDesk.asar dist/update.json dist/update.sigstore.json "$feed/"
+          git -C "$feed" add -- FlowDesk.asar update.json update.sigstore.json
+          git -C "$feed" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Signed FlowDesk update $TAG"
+          git -C "$feed" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/ota-$TAG"
+          gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "Windows x64. Скачай только FlowDesk.exe и запусти на обоих ПК. При переходе со старой ZIP-версии скачай EXE вручную. В этой версии доступны короткий ID и передача файлов."

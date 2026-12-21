@@ -14,8 +14,9 @@ Expand-Archive -LiteralPath $zip -DestinationPath $dest
 Remove-Item -LiteralPath (Join-Path $dest 'resources\default_app.asar')
 Rename-Item -LiteralPath (Join-Path $dest 'electron.exe') -NewName 'FlowDesk.exe'
 New-Item -ItemType Directory -Path $client | Out-Null
-Copy-Item -Path '*.cjs','app.js','quality.js','style.css','index.html','package.json','package-lock.json','server','test' -Destination $client -Recurse
-Copy-Item -Path 'README.md','docs' -Destination $dest -Recurse
+Copy-Item -Path '*.cjs','app.js','quality.js','transfer.js','style.css','index.html','package.json','package-lock.json','test' -Destination $client -Recurse
+New-Item -ItemType Directory -Path (Join-Path $client 'server') | Out-Null
+Copy-Item -Path 'server/*.cjs' -Destination (Join-Path $client 'server')
 Push-Location $client
 try {
     npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -23,8 +24,12 @@ try {
     npm.cmd test
     if ($LASTEXITCODE -ne 0) {throw 'Tests failed'}
 } finally { Pop-Location }
-$output = Join-Path $PSScriptRoot 'dist\FlowDesk-Win64.zip'
-if (Test-Path -LiteralPath $output) {throw 'Move the previous dist/FlowDesk-Win64.zip before building again'}
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($dest, $output, [IO.Compression.CompressionLevel]::Optimal, $true)
+$asar = Join-Path $dest 'resources\app.asar'
+node scripts/pack.cjs $client $asar
+if ($LASTEXITCODE) {throw 'App archive failed'}
+Remove-Item -LiteralPath $client -Force -Recurse
+$output = Join-Path $PSScriptRoot 'dist\FlowDesk.exe'
+if (Test-Path -LiteralPath $output) {throw 'Move the previous dist/FlowDesk.exe before building again'}
+& .\node_modules\.bin\electron-builder.cmd --config portable.json --prepackaged $dest --win portable --x64 --publish never
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath $output)) {throw 'Portable build failed'}
 Write-Output $output

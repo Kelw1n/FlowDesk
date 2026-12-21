@@ -1,5 +1,5 @@
 'use strict';
-const { WebSocketServer, WebSocket } = require('ws');
+const { WebSocketServer, WebSocket } = require('../deps.cjs')('ws');
 const http = require('node:http');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 

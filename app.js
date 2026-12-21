@@ -44,10 +44,18 @@ let frameExpected = 0,
   paintCallback,
   replacement,
   refreshing = false,
-  repairTimer;
+  repairTimer,
+  repairPending = false,
+  repairFailed = false,
+  repairCount = 0,
+  decodeTicket = 0,
+  jpegWidth = 1280,
+  quickAcks = 0;
 let inputEnabled = true,
   requestedProfile = 'normal',
   tuning = Promise.resolve();
+let quickMode = false,
+  signalOnly = false;
 let manual = false,
   paused = false,
   started = 0,
@@ -86,6 +94,39 @@ let ack = true,
   lastPaint = 0,
   backupTimer,
   recovering = false;
+let fileNoteTimer;
+const files =
+  typeof fileTransfer === 'function'
+    ? fileTransfer({
+        api,
+        active: () => live && !backup && !paused && !!role,
+        show(task, text, finished = false) {
+          clearTimeout(fileNoteTimer);
+          $('fileTray').hidden = false;
+          $('fileLabel').textContent = task.name;
+          $('fileLabel').title = task.name;
+          $('fileStatus').textContent = text;
+          $('fileCancel').textContent = finished ? 'Закрыть' : 'Отменить';
+          $('fileProgress').value = task.size ? task.done / task.size : 0;
+          $('fileProgress').hidden = finished;
+          $('fileCancel').onclick = () => {
+            if (finished) $('fileTray').hidden = true;
+            else files.cancel();
+          };
+          if (finished) fileNoteTimer = setTimeout(() => ($('fileTray').hidden = true), 5500);
+        },
+      })
+    : null;
+function fileButtons() {
+  for (const key of ['hostFile', 'viewFile']) {
+    $(key).hidden = !files?.ready() || role !== (key === 'hostFile' ? 'host' : 'view');
+  }
+}
+$('hostFile').onclick = $('viewFile').onclick = () => {
+  if (role === 'view') toggleStats(false);
+  void files?.send();
+};
+
 const msg = (s) => {
   $('phase').textContent = s;
 };
@@ -106,7 +147,7 @@ function notice(message = 'Передавай приглашение тольк�
   $('note').textContent = message;
   $('note').classList.toggle('error', error);
   $('noticeSymbol').setAttribute('href', error ? '#warn' : '#shield');
-  $('fix').hidden = !/^(D0[1-4]|L0[1-5])/.test(message);
+  $('fix').hidden = !/^[DL]0[1-5]/.test(message);
 }
 $('dismiss').onclick = () => notice();
 $('key').oninput = $('url').oninput = () => notice();
@@ -119,12 +160,18 @@ function cancelAction(label, icon = 'close') {
 }
 function network(reset = false) {
   const v = $('network').value;
-  $('manualHint').hidden = v !== 'direct';
-  $('ownRow').hidden = $('own').disabled = v === 'direct';
-  if (v === 'direct') $('own').checked = false;
+  const numeric = v === 'id' || v === 'localId';
+  $('createLabel').textContent = numeric ? 'Показать мой ID' : 'Создать приглашение';
+  $('manualHint').hidden = v !== 'direct' && v !== 'id';
+  $('manualHint').textContent =
+    v === 'id'
+      ? 'Один ID на 10 минут. Ты сам подтверждаешь вход.'
+      : 'На обмен кодами есть 3 минуты. Вход нужно подтвердить.';
+  $('ownRow').hidden = $('own').disabled = numeric || v === 'direct';
+  if ($('own').disabled) $('own').checked = false;
   $('own').onchange();
   $('cloud').hidden = v !== 'cloud';
-  $('local').hidden = ['cloud', 'direct'].includes(v);
+  $('local').hidden = ['cloud', 'direct', 'id'].includes(v);
   const old = $('ip').value;
   const list = ips.filter(({ ip }) => v !== 'vpn' || ip.startsWith('100.'));
   if (v === 'vpn')
@@ -134,14 +181,14 @@ function network(reset = false) {
   if (!list.length)
     $('ip').add(new Option(v === 'vpn' ? 'Включи Tailscale на этом ПК' : 'Нет доступных IPv4', ''));
   $('ip').disabled = !list.length;
-  $('host').disabled = !['cloud', 'direct'].includes(v) && !list.length;
+  $('host').disabled = !['cloud', 'direct', 'id'].includes(v) && !list.length;
 }
 async function refresh() {
   const data = await api.init();
   ips = data.ips;
   $('displaySize').textContent = data.display;
   installedVersion = 'v' + data.appVersion;
-  if (!$('updates').classList.contains('new')) $('version').textContent = installedVersion;
+  $('version').textContent = installedVersion;
   $('installed').textContent = installedVersion;
   $('pauseHint').textContent = data.pauseKey ? 'Пауза и продолжение · Ctrl + Alt + Shift + F10' : '';
   network();
@@ -177,6 +224,7 @@ for (const [field, button] of [
 ]) {
   $(field).setAttribute('aria-describedby', field + 'Error');
   $(field).oninput = () => {
+    if (field === 'invite') $(field).type = /^[0-9 -]+$/.test($(field).value) ? 'text' : 'password';
     fieldError(field);
     if (field === 'invite' && !$('dismiss').hidden) notice();
   };
@@ -188,7 +236,9 @@ for (const [field, button] of [
     if (!value)
       return fieldError(
         field,
-        field === 'reply' ? 'Скопируй ответ FDR целиком.' : 'Скопируй приглашение FD1 или FD2 целиком.',
+        field === 'reply'
+          ? 'Скопируй ответ FDR целиком.'
+          : 'Скопируй ID или приглашение FD1 или FD2 целиком.',
       );
     $(field).value = value;
     $(field).oninput();
@@ -226,8 +276,10 @@ function toggleStats(open) {
   if (open && role === 'view' && live && control) send({ t: 'release' });
   $('metrics').hidden = !open;
   $('meters').setAttribute('aria-expanded', String(open));
-  if (open) $('closeMetrics').focus();
-  else if (role === 'view' && !$('viewer').hidden) stage.focus();
+  if (open) {
+    updateMetrics();
+    $('closeMetrics').focus();
+  } else if (role === 'view' && !$('viewer').hidden) stage.focus();
 }
 $('meters').onclick = () => toggleStats($('metrics').hidden);
 $('closeMetrics').onclick = () => toggleStats(false);
@@ -237,8 +289,25 @@ $('retry').onclick = () => {
 };
 $('redraw').onclick = () => {
   toggleStats(false);
-  repairVideo();
+  repairVideo(true);
 };
+$('reserve').onclick = () => {
+  if (role !== 'view' || manual || !live || backup || paused) return;
+  toggleStats(false);
+  setLive(false, false);
+  enableBackup();
+};
+function updateMetrics() {
+  const age = Math.max(0, Date.now() - lastPresented);
+  $('frameAge').textContent = paused
+    ? 'Пауза'
+    : !lastPresented
+      ? 'Ожидание'
+      : age < 1000
+        ? 'Только что'
+        : clock(Math.floor(age / 1000)) + ' назад';
+  $('repairs').textContent = String(repairCount);
+}
 const clock = (sec) =>
   [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60]
     .map((n) => String(n).padStart(2, '0'))
@@ -289,14 +358,29 @@ $('localControl').onclick = () => {
   stage.focus();
 };
 function privacy(value) {
+  const wasPaused = paused;
   paused = value === true;
+  if (paused) files?.cancel();
+  fileButtons();
   frameExpected = 0;
   $('redraw').disabled = paused || !live;
   if (role === 'view') {
     $('curtain').hidden = !paused;
+    $('reserve').disabled = paused || !live;
+    if (paused) {
+      clearTimeout(repairTimer);
+      repairFailed = repairPending = false;
+      decodeTicket++;
+      parts = '';
+    } else if (wasPaused && live) {
+      waitForFrame('Возобновляю показ…');
+      progressAt = Date.now();
+      if (!backup) video.play().catch(() => {});
+    }
     renderInput();
     return;
   }
+  if (backup && wasPaused && !paused) ack = true;
   if (local) for (const track of local.getVideoTracks()) track.enabled = !paused;
   if (replacement) replacement.enabled = !paused;
   if (!live) return;
@@ -342,14 +426,17 @@ $('invite').onkeydown = (e) => {
 };
 $('cancel').onclick = $('leave').onclick = () => {
   send({ t: 'release' });
-  if ((manual || role === 'host') && (live || started)) send({ t: 'hangup' });
+  if (live || started) send({ t: 'hangup' });
   api.stop();
 };
 function resetCopy() {
   clearTimeout(copyNotice);
   $('copySymbol').setAttribute('href', '#copyIcon');
-  $('copyLabel').textContent =
-    manual && role === 'view' ? 'Скопировать ответ' : 'Скопировать приглашение';
+  $('copyLabel').textContent = quickMode
+    ? 'Скопировать ID'
+    : manual && role === 'view'
+      ? 'Скопировать ответ'
+      : 'Скопировать приглашение';
 }
 $('copy').onclick = async () => {
   const generation = version;
@@ -362,13 +449,14 @@ $('copy').onclick = async () => {
 };
 function start(side) {
   if (role) return;
-  const invite = $('invite').value.trim();
-  if (side === 'view' && !/^(FD1\||FD2\.)/.test(invite))
+  let invite = $('invite').value.trim();
+  if (/^[0-9 -]+$/.test(invite)) invite = invite.replace(/[ -]/g, '');
+  if (side === 'view' && !/^(?:[0-9]{9}|[0-9]{12})$/.test(invite) && !/^(FD1\||FD2\.)/.test(invite))
     return fieldError(
       'invite',
       invite.startsWith('FDR.')
         ? 'Это ответ FDR. Вставь его на ПК, создавшем приглашение.'
-        : 'Вставь приглашение FD1 или FD2.',
+        : 'Введи ID из 9 или 12 цифр либо вставь приглашение FD1 или FD2.',
     );
   if (side === 'host' && $('network').value === 'cloud') {
     if (!/^wss:\/\/[^/?#@\s]+\/?$/.test($('url').value.trim())) {
@@ -383,6 +471,9 @@ function start(side) {
   inputEnabled = true;
   requestedProfile = 'normal';
   role = side;
+  quickMode =
+    role === 'host' ? ['id', 'localId'].includes($('network').value) : /^[0-9]+$/.test(invite);
+  signalOnly = role === 'host' ? $('network').value === 'id' : quickMode && invite.length === 9;
   manual = role === 'host' ? $('network').value === 'direct' : invite.startsWith('FD2.');
   resetCopy();
   fieldError('invite');
@@ -404,6 +495,7 @@ function start(side) {
   $('status').textContent = 'Подключение';
   lobby(role === 'view' ? 'Другой компьютер' : 'Этот компьютер', 'Устанавливаю связь…', '');
   api.start({
+    network: $('network').value,
     role,
     manual,
     own: $('own').checked,
@@ -415,14 +507,22 @@ function start(side) {
     invite: role === 'view' ? invite : '',
   });
   $('invite').value = $('key').value = '';
+  $('invite').type = 'password';
 }
 function dispose(all = false) {
   version++;
+  files?.bind(null);
+  $('fileTray').hidden = true;
+  fileButtons();
   clearTimeout(repairTimer);
   if (paintCallback != null) video.cancelVideoFrameCallback(paintCallback);
   paintCallback = undefined;
   frameExpected = lastRepair = lastPresented = 0;
-  refreshing = false;
+  refreshing = repairPending = repairFailed = false;
+  decodeTicket++;
+  quickAcks = 0;
+  jpegWidth = 1280;
+  if (all) repairCount = 0;
   replacement?.stop();
   replacement = null;
   tuning = Promise.resolve();
@@ -430,7 +530,8 @@ function dispose(all = false) {
   $('recovery').hidden = true;
   $('stats').textContent = 'Статистика';
   ignoredPointers.clear();
-  for (const key of ['size', 'route', 'loss', 'decode', 'latency']) $(key).textContent = '—';
+  for (const key of ['size', 'route', 'loss', 'decode', 'latency', 'frameAge', 'repairs'])
+    $(key).textContent = '—';
   $('plot').getContext('2d').clearRect(0, 0, 540, 128);
   historyRTT = [];
   adaptive = new Quality();
@@ -529,11 +630,11 @@ api.on((m) => {
       dev: 'Проверка доступна в сборке Windows x64.',
       checking: 'Проверяю GitHub Releases…',
       current: 'Установлена последняя версия.',
-      disk: 'Нет доступа к папке обновлений или недостаточно места. Распакуй программу в свою папку.',
+      disk: 'Проверь свободное место и доступ к папке профиля Windows.',
       signature: 'Не удалось подтвердить подпись выпуска. Установка остановлена.',
       integrity: 'Загруженный пакет повреждён. Установка остановлена.',
       failed: 'Не удалось получить или проверить обновление. Текущая версия остаётся активной.',
-      full: 'В версии ' + m.version + ' изменились системные компоненты. Скачай новый архив.',
+      full: 'В версии ' + m.version + ' изменились системные компоненты. Скачай новый FlowDesk.exe.',
       ready: 'Версия ' + m.version + ' проверена. Обновление применится при следующем запуске.',
     };
     $('updateStatus').textContent = text[m.state];
@@ -544,7 +645,7 @@ api.on((m) => {
         checking: 'Ищу обновления…',
         current: 'Обновления проверены',
         ready: 'Готово к перезапуску',
-        full: 'Доступен новый архив',
+        full: 'Доступен новый EXE',
       }[m.state] || 'Проверка не удалась';
     if (m.state !== 'checking')
       $('lastCheck').textContent = 'Последняя проверка · ' + new Date().toLocaleTimeString('ru-RU');
@@ -555,11 +656,11 @@ api.on((m) => {
     $('restart').hidden = m.state !== 'ready';
     $('restart').disabled = !!role;
     $('restartHint').hidden = !role || $('restart').hidden;
-    $('getFull').hidden = m.state !== 'full';
+    $('getFull').hidden = !['full', 'disk', 'failed', 'signature', 'integrity'].includes(m.state);
     const available = ['ready', 'full'].includes(m.state);
     $('updates').classList.toggle('new', available);
     $('updateLabel').textContent = available ? 'Обновить' : 'Обновления';
-    $('version').textContent = available ? 'v' + m.version : installedVersion;
+    $('version').textContent = installedVersion;
     return;
   }
   if (m.t === 'fullscreen') {
@@ -629,19 +730,28 @@ api.on((m) => {
         : 'Отправь приглашение доверенному человеку. На вход есть 10 минут. Сверь номер и подтверди запрос.',
     );
     $('copy').hidden = false;
-    $('verify').textContent = '';
+    $('verify').hidden = !m.code;
+    $('verify').textContent = m.code ? m.code.match(/.{3}/g).join(' ') : '';
+    if (m.code) {
+      msg(m.code.length === 9 ? 'Твой ID' : 'ID в локальной сети');
+      $('detail').textContent =
+        'Назови эти цифры собеседнику. Сверь проверочный номер при входе и разреши подключение.';
+      cancelAction('Закрыть доступ', 'power');
+    }
   }
   if (m.t === 'paired' && role === 'view') {
     ice = m.ice;
-    if (!live) {
+    if (!live && !started) {
       msg('Жду разрешения…');
       $('detail').textContent = 'Назови этот номер владельцу компьютера';
       $('verify').hidden = false;
-      $('verify').textContent = resume.slice(0, 6).toUpperCase();
+      $('verify').textContent = m.check || resume.slice(0, 6).toUpperCase();
     }
     request(backup || (!live && !!sid));
   }
   if (m.t === 'capture' && role === 'host') {
+    $('verify').hidden = true;
+    $('verify').textContent = '';
     requestedProfile = profile(m.mode);
     ice = m.ice;
     control = m.control;
@@ -664,17 +774,40 @@ api.on((m) => {
       if (role && m.msg.sid === sid) fatal(e);
     });
 });
-function setLive(ok) {
+function waitForFrame(text) {
+  firstFrame = false;
+  $('recovery').hidden = false;
+  $('recovery').textContent = text;
+}
+function presentedFrame() {
+  firstFrame = true;
+  lastPresented = Date.now();
+  frameExpected = 0;
+  if (repairPending || repairFailed) {
+    clearTimeout(repairTimer);
+    repairPending = repairFailed = false;
+    repairCount++;
+    $('redraw').disabled = !live || paused;
+  }
+  if (live) $('recovery').hidden = true;
+}
+function setLive(ok, restart = true) {
   if (ok === live) return;
   live = ok;
+  if (!ok) files?.cancel();
+  fileButtons();
   api.live(ok);
   $('retry').disabled = !ok;
   $('redraw').disabled = !ok || paused;
   $('profile').disabled = !ok || backup;
+  $('reserve').disabled = !ok || paused;
   if (!ok) {
+    clearTimeout(repairTimer);
+    repairFailed = repairPending = false;
+    if (role === 'view' && control) send({ t: 'release' });
     $('localControl').disabled = true;
     $('ownerActions').hidden = $('sessionInfo').hidden = true;
-    if (!manual && role === 'view' && sid) {
+    if (restart && !manual && role === 'view' && sid) {
       recovering = true;
       $('metrics').hidden = true;
       $('meters').setAttribute('aria-expanded', 'false');
@@ -691,7 +824,9 @@ function setLive(ok) {
     }
     return;
   }
+  const resumed = manual && started && role === 'view';
   recovering = false;
+  if (resumed) firstFrame = false;
   if (!started) started = Date.now();
   deadline = 0;
   updateClock();
@@ -706,6 +841,8 @@ function setLive(ok) {
     $('curtain').hidden = !paused;
     $('retry').hidden = manual;
     $('redraw').hidden = backup;
+    $('reserve').hidden = backup || manual || signalOnly;
+    $('retry').textContent = backup ? 'Вернуться к WebRTC' : 'Переподключиться';
     $('profile').hidden = backup;
     $('profile').title = 'Качество видео';
     $('recovery').hidden = backup || firstFrame;
@@ -743,14 +880,23 @@ function send(m) {
     return;
   }
   const out = m.t === 'move' ? moves : chan;
-  if (out?.readyState === 'open' && (m.t !== 'move' || out.bufferedAmount < 2048))
+  if (out?.readyState !== 'open' || (m.t === 'move' && out.bufferedAmount >= 2048)) return;
+  try {
     out.send(JSON.stringify(m));
+  } catch {
+    // A data channel can close between the state check and send.
+    if (out === chan && live) setLive(false);
+  }
 }
 function received(m, unreliable = false) {
   if (!m || typeof m !== 'object') return;
   if (unreliable && m.t !== 'move') return;
   if (m.t === 'privacy' && role === 'view') {
-    privacy(m.paused);
+    if (typeof m.paused === 'boolean') privacy(m.paused);
+    return;
+  }
+  if (m.t === 'hangup' && !manual && role === 'host') {
+    api.guestLeft();
     return;
   }
   if (m.t === 'hangup' && (manual || role === 'view')) {
@@ -793,6 +939,11 @@ function received(m, unreliable = false) {
   api.input(m);
 }
 function channel(c) {
+  if (c.label === 'file-v1' && files) {
+    files.bind(c, fileButtons);
+    fileButtons();
+    return;
+  }
   if (c.label === 'move') moves = c;
   else if (c.label === 'control') {
     chan = c;
@@ -817,8 +968,20 @@ function peer(session) {
   sid = session;
   begin = Date.now();
   const p = (pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: 'max-bundle' }));
+  // Some adapters produce ICE candidates before setLocalDescription resolves.
+  const early = [];
+  let announced = false;
   p.onicecandidate = ({ candidate }) => {
-    if (!manual && candidate && pc === p) api.signal({ t: 'ice', sid, candidate: candidate.toJSON() });
+    if (manual || !candidate || pc !== p) return;
+    const packet = { t: 'ice', sid, candidate: candidate.toJSON() };
+    if (announced) api.signal(packet);
+    else if (early.length < 100) early.push(packet);
+  };
+  p.announce = (packet) => {
+    if (pc !== p || announced) return;
+    api.signal(packet);
+    announced = true;
+    for (const candidate of early.splice(0)) api.signal(candidate);
   };
   p.ondatachannel = (e) => {
     if (pc === p) channel(e.channel);
@@ -832,17 +995,20 @@ function peer(session) {
     video.srcObject = new MediaStream([e.track]);
     const presented = () => {
       if (p !== pc) return;
-      firstFrame = true;
-      lastPresented = Date.now();
-      frameExpected = 0;
-      if (live) $('recovery').hidden = true;
+      if (!paused && !video.paused) presentedFrame();
       paintCallback = video.requestVideoFrameCallback(presented);
     };
     paintCallback = video.requestVideoFrameCallback(presented);
     video.play().catch(() => {});
   };
+  p.onconnectionstatechange = () => {
+    if (pc !== p || p.connectionState !== 'failed' || manual) return;
+    if (live) setLive(false);
+    else if (role === 'view' && !recovering && !backup && p.localDescription) enableBackup();
+  };
   if (role === 'host') {
     channel(p.createDataChannel('control'));
+    channel(p.createDataChannel('file-v1'));
     channel(p.createDataChannel('move', { ordered: false, maxRetransmits: 0 }));
   }
   return p;
@@ -884,7 +1050,8 @@ async function refreshCapture() {
     }
   }
 }
-function repairVideo() {
+// The previous image is not evidence that the repair worked.
+function repairVideo(userRequested = false) {
   if (
     role !== 'view' ||
     !live ||
@@ -892,10 +1059,14 @@ function repairVideo() {
     backup ||
     paused ||
     chan?.readyState !== 'open' ||
-    Date.now() - lastRepair < 4000
+    repairPending ||
+    (!userRequested && (repairFailed || Date.now() - lastRepair < 5000))
   )
     return;
   lastRepair = Date.now();
+  repairPending = true;
+  repairFailed = false;
+  $('redraw').disabled = true;
   frameExpected = 0;
   video.play().catch(() => {});
   if (control) send({ t: 'release' });
@@ -903,9 +1074,18 @@ function repairVideo() {
   $('recovery').textContent = 'Обновляю изображение…';
   $('recovery').hidden = false;
   clearTimeout(repairTimer);
+  const current = pc;
   repairTimer = setTimeout(() => {
-    if (live && !backup && firstFrame) $('recovery').hidden = true;
-  }, 3500);
+    if (pc !== current || !live || backup || paused || !repairPending) return;
+    repairPending = false;
+    repairFailed = true;
+    $('redraw').disabled = false;
+    if (!manual) {
+      setLive(false);
+      return;
+    }
+    $('recovery').textContent = 'Нет нового кадра. Нажми на FPS и выбери «Обновить изображение».';
+  }, 5200);
 }
 function tune(mode) {
   const generation = version;
@@ -1086,7 +1266,7 @@ async function capture(mode) {
   if (p !== pc) return;
   await p.setLocalDescription(offer);
   if (p !== pc) return;
-  api.signal({ t: 'offer', sid, control, sdp: offer.sdp });
+  p.announce({ t: 'offer', sid, control, sdp: offer.sdp });
   await tune(mode);
 }
 async function remote(p, type, sdp) {
@@ -1116,7 +1296,7 @@ async function onSignal(m) {
     if (pc !== p) return;
     await p.setLocalDescription(answer);
     if (pc !== p) return;
-    api.signal({ t: 'answer', sid, sdp: answer.sdp });
+    p.announce({ t: 'answer', sid, sdp: answer.sdp });
     return;
   }
   if (!sid || m.sid !== sid) return;
@@ -1125,12 +1305,26 @@ async function onSignal(m) {
     return;
   }
   if (backup) {
-    if (m.t === 'ack' && role === 'host') {
+    if (m.t === 'ack' && role === 'host' && !ack) {
+      const elapsed = Date.now() - frameTime;
+      if (elapsed > 240) {
+        quickAcks = 0;
+        jpegWidth = Math.max(640, jpegWidth - 160);
+      } else if (elapsed < 100) {
+        if (++quickAcks >= 20) {
+          jpegWidth = Math.min(1280, jpegWidth + 160);
+          quickAcks = 0;
+        }
+      } else quickAcks = 0;
       ack = true;
       lastSeen = Date.now();
     }
-    if (m.t === 'chunk' && role === 'view') showChunk(m);
-    if (m.t === 'action') received(m.m);
+    if (m.t === 'chunk' && role === 'view') await showChunk(m);
+    if (m.t === 'action') {
+      received(m.m);
+      // A paused owner sends no image. Acknowledge the pause without enabling input.
+      if (role === 'view' && paused && !live && !recovering && m.m?.t === 'privacy') setLive(true);
+    }
     return;
   }
   if (!pc) return;
@@ -1143,10 +1337,18 @@ async function onSignal(m) {
 }
 // Emergency path for VPN adapters without a usable ICE route. One frame in flight.
 function enableBackup() {
+  if (backup || manual || signalOnly || !sid) return;
   clearTimeout(repairTimer);
   if (paintCallback != null) video.cancelVideoFrameCallback(paintCallback);
   paintCallback = undefined;
   backup = true;
+  files?.bind(null);
+  fileButtons();
+  repairFailed = repairPending = recovering = false;
+  firstFrame = false;
+  lastPresented = 0;
+  parts = '';
+  ack = true;
   begin = lastSeen = Date.now();
   const old = pc;
   pc = chan = moves = null;
@@ -1154,6 +1356,7 @@ function enableBackup() {
   if (role === 'view') {
     api.signal({ t: 'backup', sid });
     msg('Пробую резервный канал…');
+    if (!$('viewer').hidden) waitForFrame('Включаю резервный канал…');
     video.srcObject = null;
     frame.hidden = false;
     video.hidden = true;
@@ -1164,8 +1367,17 @@ function enableBackup() {
   const canvas = document.createElement('canvas'),
     ctx = canvas.getContext('2d', { alpha: false });
   backupTimer = setInterval(() => {
-    if (!backup || !video.videoWidth || (!ack && Date.now() - frameTime < 1800)) return;
-    const scale = Math.min(1, 1280 / video.videoWidth, 720 / video.videoHeight);
+    if (
+      !backup ||
+      paused ||
+      !live ||
+      video.readyState < 2 ||
+      !video.videoWidth ||
+      !video.videoHeight ||
+      (!ack && Date.now() - frameTime < 1800)
+    )
+      return;
+    const scale = Math.min(1, jpegWidth / video.videoWidth, (jpegWidth * 9) / 16 / video.videoHeight);
     const w = Math.round(video.videoWidth * scale),
       h = Math.round(video.videoHeight * scale);
     if (canvas.width !== w || canvas.height !== h) {
@@ -1174,7 +1386,7 @@ function enableBackup() {
     }
     ctx.drawImage(video, 0, 0, w, h);
     let data = canvas.toDataURL('image/jpeg', 0.65).split(',')[1];
-    if (data.length > 160000) data = canvas.toDataURL('image/jpeg', 0.32).split(',')[1];
+    if (data.length > 120000) data = canvas.toDataURL('image/jpeg', 0.32).split(',')[1];
     // Keep an entire encrypted frame below the broker's 256 KiB queue limit.
     while (data.length > 120000 && canvas.width > 320) {
       canvas.width = Math.floor(canvas.width * 0.75);
@@ -1194,22 +1406,45 @@ function enableBackup() {
     ack = false;
     frameTime = Date.now();
   }, 84);
-  setLive(true);
+  if (live) {
+    api.release();
+    privacy(paused);
+  } else setLive(true);
 }
-function showChunk(m) {
-  if (recovering) return;
-  if (typeof m.data !== 'string' || m.data.length > 40000) return;
+async function showChunk(m) {
+  if (recovering || paused || !backup || typeof m.data !== 'string' || m.data.length > 40000) return;
   if (m.first) parts = '';
-  if (parts.length > 200000) return;
-  parts += m.data;
-  if (m.last) {
-    frame.src = 'data:image/jpeg;base64,' + parts;
+  else if (!parts) return;
+  if (parts.length + m.data.length > 240000) {
     parts = '';
-    painted++;
-    lastSeen = Date.now();
-    setLive(true);
-    api.signal({ t: 'ack', sid });
+    return;
   }
+  parts += m.data;
+  if (!m.last) return;
+  const ticket = ++decodeTicket;
+  const next = new Image();
+  next.src = 'data:image/jpeg;base64,' + parts;
+  parts = '';
+  try {
+    await next.decode();
+  } catch {
+    return;
+  }
+  if (
+    ticket !== decodeTicket ||
+    !backup ||
+    paused ||
+    recovering ||
+    !next.naturalWidth ||
+    !next.naturalHeight
+  )
+    return;
+  frame.src = next.src;
+  painted++;
+  lastSeen = Date.now();
+  presentedFrame();
+  setLive(true);
+  api.signal({ t: 'ack', sid });
 }
 async function stats() {
   const p = pc;
@@ -1247,19 +1482,30 @@ async function stats() {
     const mode = adaptive.observe(delta.loss, rtt, delta.decode);
     if (mode) send({ t: 'quality', mode });
   }
-  if (info.framesDecoded > latestFrame || paused) {
+  if ((firstFrame && info.framesDecoded > latestFrame) || paused) {
     latestFrame = info.framesDecoded;
     progressAt = Date.now();
   }
   // Detect both a stalled decoder and a stalled video element.
-  if (!paused && firstFrame && Date.now() - lastPresented > 3500 && delta?.mbps > 0.15) {
+  if (
+    !paused &&
+    firstFrame &&
+    Date.now() - lastPresented > 3500 &&
+    (delta?.mbps > 0.15 || delta?.decode != null)
+  ) {
     if (!manual && Date.now() - progressAt > 8500) setLive(false);
     else repairVideo();
   }
 }
 setInterval(() => {
   if (role) updateClock();
+  if (role === 'view' && !$('metrics').hidden) updateMetrics();
   if (!role || !sid) return;
+  if (manual && started && (pc?.connectionState === 'failed' || chan?.readyState === 'closed')) {
+    api.stop();
+    end('D05 · Прямая связь прервалась. Обменяйтесь новыми кодами.');
+    return;
+  }
   if (manual && !live) {
     if (!started && role === 'view' && pc?.connectionState === 'failed') {
       api.stop();
@@ -1275,10 +1521,15 @@ setInterval(() => {
       if (
         !paused &&
         !backup &&
-        ((frameExpected && now - frameExpected > 2200) ||
+        ((video.paused && firstFrame) ||
+          (frameExpected && now - frameExpected > 2200) ||
           (!firstFrame && now - progressAt > 5000 && lastRepair < progressAt))
       )
         repairVideo();
+      if (backup && !paused && now - Math.max(lastPresented, progressAt) > 5500) {
+        setLive(false);
+        return;
+      }
       if (!backup && !paused && !firstFrame && now - progressAt > 12000) {
         if (manual) {
           send({ t: 'hangup' });
@@ -1305,6 +1556,15 @@ setInterval(() => {
   } else if (role === 'view') {
     if (recovering) {
       if (now - requestTime > 5000) request(true);
+      return;
+    }
+    if (signalOnly) {
+      if (now - begin > 25000 || pc?.connectionState === 'failed') {
+        api.stop();
+        end(
+          'D02 · ID найден, но сеть не пропускает прямое видео. Попробуй другую сеть или WSS с TURN.',
+        );
+      }
       return;
     }
     if (!backup && now - begin > 8500) enableBackup();

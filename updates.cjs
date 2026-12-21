@@ -51,7 +51,7 @@ async function verifyManifest(data, bundle) {
   const leaf = material?.certificate ?? material?.x509CertificateChain?.certificates?.[0];
   if (!bundle?.messageSignature || bundle.dsseEnvelope || !leaf?.rawBytes)
     throw Error('Expected Sigstore keyless message signature');
-  await require('sigstore').verify(bundle, data, policy);
+  await require('./deps.cjs')('sigstore').verify(bundle, data, policy);
 }
 async function download(url, limit) {
   const res = await fetch(url, {
@@ -69,35 +69,21 @@ async function download(url, limit) {
   return Buffer.concat(bytes);
 }
 async function fetchRelease(current, read = download, verify = verifyManifest) {
-  // A cached redirect for /latest can point to the previous tag after a release.
-  const query = '?check=' + Date.now();
-  let data, m;
-  try {
-    data = await read(releasePage + '/download/update.json' + query, 4096);
-    m = JSON.parse(data);
-    validate(m);
-  } catch {
-    m = null;
+  // The release contains only the Windows executable. The signed update has its own versioned ref.
+  const meta = JSON.parse(
+    await read('https://api.github.com/repos/' + repo + '/releases/latest?check=' + Date.now(), 131072),
+  );
+  const version = String(meta.tag_name || '').replace(/^v/, '');
+  if (!versionOK(version) || meta.draft || meta.prerelease) throw Error('Invalid release tag');
+  if (!newer(version, current)) {
+    if (newer(current, version)) throw Error('Stale release metadata');
+    return { state: 'current' };
   }
-  if (!m || !newer(m.version, current)) {
-    const meta = JSON.parse(
-      await read('https://api.github.com/repos/' + repo + '/releases/latest' + query, 131072),
-    );
-    const version = String(meta.tag_name || '').replace(/^v/, '');
-    if (!versionOK(version) || meta.draft || meta.prerelease) throw Error('Invalid release tag');
-    if (!newer(version, current)) {
-      if (newer(current, version)) throw Error('Stale release metadata');
-      return { state: 'current' };
-    }
-    data = await read(
-      'https://github.com/' + repo + '/releases/download/v' + version + '/update.json',
-      4096,
-    );
-    m = JSON.parse(data);
-    validate(m);
-    if (m.version !== version) throw Error('Unexpected release version');
-  }
-  const base = 'https://github.com/' + repo + '/releases/download/v' + m.version + '/';
+  const base = 'https://raw.githubusercontent.com/' + repo + '/refs/tags/ota-v' + version + '/';
+  const data = await read(base + 'update.json', 4096);
+  const m = JSON.parse(data);
+  validate(m);
+  if (m.version !== version) throw Error('Unexpected release version');
   const signature = JSON.parse(await read(base + 'update.sigstore.json', 262144));
   try {
     await verify(data, signature);

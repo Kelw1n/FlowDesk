@@ -42,7 +42,7 @@ for (const [k, v] of Object.entries({
 function nativeSend() {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('Для управления нужна Windows x64');
-  const user = require('koffi').load('user32.dll');
+  const user = require('./deps.cjs')('koffi').load('user32.dll');
   const send = user.func('unsigned int SendInput(unsigned int count, const void *inputs, int size)');
   return (b) => send(1, b, 40) === 1;
 }

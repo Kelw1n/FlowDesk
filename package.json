@@ -1,7 +1,7 @@
 {
   "name": "flowdesk",
   "productName": "FlowDesk",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Windows desktop assistance via WebRTC",
   "main": "boot.cjs",
@@ -16,7 +16,8 @@
     "ws": "8.23.4"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.4"
+    "@electron/asar": "4.3.4",
+    "electron-builder": "26.18.0"
   },
-  "flowdeskRuntime": "electron-45.8.2-win-x64-1"
+  "flowdeskRuntime": "electron-45.8.2-win-x64-portable-1"
 }

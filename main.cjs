@@ -40,13 +40,17 @@ ipcMain.on('updateCheck', (e) => {
 });
 ipcMain.on('updateRestart', (e) => {
   if (!valid(e) || active || !updateStore.pending) return;
-  app.relaunch();
+  const launcher = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (launcher && path.isAbsolute(launcher) && /\.exe$/i.test(launcher))
+    app.relaunch({ execPath: launcher, args: [] });
+  else app.relaunch();
   app.quit();
 });
 ipcMain.on('downloadPage', (e) => {
   if (valid(e)) require('electron').shell.openExternal(updater.releasePage);
 });
 const os = require('node:os');
+const quick = require('./quick.cjs');
 const { Link, privateIP, address, token, roomId, parseInvite } = require('./signal.cjs');
 const { broker } = require('./server/broker.cjs');
 const exchange = require('./exchange.cjs');
@@ -96,6 +100,7 @@ function pause() {
   const s = active;
   if (s?.role !== 'host' || !s.allowed || !s.live) return;
   s.paused = !s.paused;
+  if (s.paused) void cancelFile(s);
   keyboard?.release();
   post('privacy', { paused: s.paused });
   win.setTitle(
@@ -105,6 +110,7 @@ function pause() {
   );
 }
 function reset(s) {
+  void cancelFile(s);
   s.paused = false;
   clearTimeout(s.dialTimer);
   clearTimeout(s.directTimer);
@@ -256,7 +262,10 @@ async function request(s, msg) {
   const pending = (s.pending = Symbol());
   const epoch = s.epoch;
   if (!s.allowed && !s.own) {
-    const granted = await confirmAccess(s, msg.resume.slice(0, 6).toUpperCase());
+    const granted = await confirmAccess(
+      s,
+      s.quick ? s.link.check : msg.resume.slice(0, 6).toUpperCase(),
+    );
     if (active !== s || s.pending !== pending) return;
     if (epoch !== s.epoch) {
       s.pending = null;
@@ -272,18 +281,36 @@ async function request(s, msg) {
   clearTimeout(s.deadline);
   uncopy(s);
   keyboard?.release();
+  if (s.quick) s.link.pinned = s.link.remoteKey;
   s.resume = msg.resume;
   s.bound = true;
   s.allowed = true;
   s.live = false;
+  void cancelFile(s);
   if (s.block === undefined) s.block = powerSaveBlocker.start('prevent-app-suspension');
   grace(s);
   win.setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
   post('capture', { ice: s.ice, control: s.control, mode: msg.mode, paused: !!s.paused });
 }
 function attach(s) {
-  const link = (s.link = new Link({ role: s.role, key: s.key, secret: s.secret, url: s.url }));
+  const link = (s.link = new Link({
+    role: s.role,
+    quick: s.quick,
+    key: s.key,
+    secret: s.secret,
+    url: s.url,
+  }));
   const target = link.local ? new URL(s.url).host : '';
+  if (s.quick && !target) {
+    post('status', {
+      text: s.role === 'host' ? 'Создаю ID…' : 'Ищу компьютер…',
+      detail: 'Подключение через FlowDesk ID',
+    });
+    s.dialTimer = setTimeout(() => {
+      if (active === s && !link.established)
+        stop('Сервис ID недоступен. Выбери локальную сеть или подключение по двум кодам.');
+    }, 23000);
+  }
   if (target && s.role === 'view') {
     post('status', { text: 'Подключаюсь к компьютеру…', detail: target });
     s.dialTimer = setTimeout(() => {
@@ -294,7 +321,8 @@ function attach(s) {
   link.on('ready', () => {
     if (active !== s) return;
     clearTimeout(s.dialTimer);
-    if (s.role === 'host' && !s.allowed) post('waiting', { own: s.own, expires: s.expires });
+    if (s.role === 'host' && !s.allowed)
+      post('waiting', { own: s.own, expires: s.expires, code: s.quick ? s.secret : null });
     else if (!s.live)
       post('status', {
         text: target ? 'Связь установлена. Сверяю приглашение…' : 'Сервер доступен, жду второй ПК…',
@@ -331,7 +359,8 @@ function attach(s) {
     s.prompt = null;
     s.bound = false;
     s.pending = null;
-    if (s.role === 'host' && !s.allowed) return post('waiting', { own: s.own, expires: s.expires });
+    if (s.role === 'host' && !s.allowed)
+      return post('waiting', { own: s.own, expires: s.expires, code: s.quick ? s.secret : null });
     post('status', { text: 'Жду повторного подключения…' });
   });
   link.on('pair', (ice) => {
@@ -340,15 +369,20 @@ function attach(s) {
     s.pending = null;
     s.bound = false;
     s.ice = ice;
-    if (s.role === 'view') post('paired', { ice });
+    if (s.role === 'view') {
+      if (s.quick) link.pinned = link.remoteKey;
+      post('paired', { ice, check: s.quick ? link.check : null, signalOnly: s.quick && !target });
+    }
   });
   link.on('data', (msg) => {
     if (active !== s) return;
-    if (msg.t === 'bye' && (s.role === 'view' || s.bound || !s.allowed)) return peerEnded(s);
+    if (msg.t === 'bye' && (s.role === 'view' || s.bound || (!s.allowed && !s.own)))
+      return peerEnded(s);
     if (s.role === 'host' && msg.t === 'request')
       return void request(s, msg).catch(() => stop('Не удалось подтвердить доступ'));
     if (s.role === 'view' && msg.t === 'deny') return stop('Подключение отклонено', false);
     if (s.role === 'host' && (!s.allowed || !s.bound)) return;
+    if (s.quick && !target && ['backup', 'chunk', 'ack', 'action'].includes(msg.t)) return;
     if (['offer', 'answer', 'ice', 'synced', 'backup', 'chunk', 'ack', 'action'].includes(msg.t))
       post('signal', { msg });
   });
@@ -359,13 +393,14 @@ async function start(o) {
   const s = (active = { role: o.role, epoch: 0 });
   try {
     if (o.role === 'host') {
-      s.own = !o.manual && o.own === true;
+      s.quick = o.network === 'id' || o.network === 'localId';
+      s.own = !s.quick && !o.manual && o.own === true;
       s.control = o.control === true;
       if (s.control && !keyboard) {
         try {
           keyboard = controller();
         } catch {
-          throw Error('Модуль ввода недоступен. Проверь распаковку архива или отключи управление.');
+          throw Error('Модуль ввода недоступен. Скачай свежий FlowDesk.exe или отключи управление.');
         }
       }
       if (o.manual) return directStart(s, o);
@@ -390,13 +425,17 @@ async function start(o) {
         }
       }
       s.secret = token();
-      if (o.internet) {
+      if (o.network === 'id') {
+        s.url = quick.endpoint;
+        s.secret = quick.internetId();
+      } else if (o.internet) {
         s.url = address(o.url.trim());
         if (!s.url.startsWith('wss://') || o.key.length < 24)
           throw Error('Нужны wss://адрес и ключ сервера длиной от 24 символов');
         s.key = o.key;
       } else {
         if (!addresses().includes(o.ip)) throw Error('Выбери IPv4 своей локальной сети');
+        if (s.quick) s.secret = quick.localId(o.ip);
         s.url = 'ws://' + o.ip + ':49371';
         s.key = token();
         const local = await broker({
@@ -411,7 +450,7 @@ async function start(o) {
         }
         s.local = local;
       }
-      s.invite = 'FD1|' + s.url + '|' + s.secret;
+      s.invite = s.quick ? s.secret : 'FD1|' + s.url + '|' + s.secret;
       if (!s.own) {
         s.expires = Date.now() + 600000;
         s.deadline = setTimeout(() => {
@@ -422,7 +461,7 @@ async function start(o) {
       win.setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
     } else if (o.role === 'view') {
       if (o.invite.startsWith('FD2.')) return directStart(s, o);
-      Object.assign(s, parseInvite(o.invite));
+      Object.assign(s, /^[0-9 -]+$/.test(o.invite) ? quick.parseId(o.invite) : parseInvite(o.invite));
       s.deadline = setTimeout(() => {
         if (active === s && !s.live) stop('Нет соединения. Проверь приглашение и сеть');
       }, 90000);
@@ -461,6 +500,7 @@ ipcMain.handle('pasteCode', async (e, field) => {
   if (active !== session || !valid(e) || !win.isFocused() || active?.allowed) return '';
   if (value.length > 8000) return '';
   if (reply) return /^FDR\.[\w-]+$/.test(value) ? value : '';
+  if (/^[0-9 -]+$/.test(value) && [9, 12].includes(value.replace(/[ -]/g, '').length)) return value;
   return /^(FD2\.[\w-]+|FD1\|[^|\s]{6,260}\|[\w-]{43})$/.test(value) ? value : '';
 });
 ipcMain.handle('directCode', (e, sdp) => {
@@ -518,11 +558,109 @@ ipcMain.on('signal', (e, m) => {
     !['request', 'offer', 'answer', 'ice', 'backup', 'chunk', 'ack', 'action'].includes(m?.t)
   )
     return;
+  if (s.quick && s.url === quick.endpoint && ['backup', 'chunk', 'ack', 'action'].includes(m.t)) return;
   if (s.role === 'view' || (s.allowed && s.bound)) s.link.send(m);
 });
+const files = require('./files.cjs');
+async function cancelFile(s) {
+  const operation = s?.transfer;
+  if (!operation) return;
+  s.transfer = null;
+  await operation.io?.close().catch(() => {});
+}
+function fileActive(s) {
+  return active === s && s?.live && !s.paused && (s.role === 'view' || s.allowed);
+}
+ipcMain.handle('file', async (e, command, id, payload) => {
+  const s = active;
+  if (!valid(e) || !s || typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) return null;
+  if (command === 'cancel') {
+    if (s.transfer?.id === id) await cancelFile(s);
+    return true;
+  }
+  if (!fileActive(s)) return null;
+  if (command === 'pick' || command === 'accept') {
+    if (s.transfer || s.filePrompt) return null;
+    const job = (s.transfer = { id, source: command === 'pick' });
+    // Stop remote input before showing a local OS dialog, including the file chooser.
+    s.filePrompt = true;
+    keyboard?.release();
+    try {
+      const current = () => fileActive(s) && s.transfer === job;
+      let io;
+      if (job.source) {
+        const r = await dialog.showOpenDialog(win, {
+          title: 'Выбери файл для отправки собеседнику',
+          buttonLabel: 'Отправить',
+          properties: ['openFile'],
+        });
+        if (!current() || r.canceled || r.filePaths.length !== 1) return null;
+        io = await files.openSource(r.filePaths[0]);
+      } else {
+        const info = files.validate(payload);
+        const r = await dialog.showSaveDialog(win, {
+          title: 'Принять файл · ' + info.name + ' · ' + info.size + ' байт',
+          buttonLabel: 'Принять файл',
+          defaultPath: info.name,
+        });
+        if (!current() || r.canceled || !r.filePath) return null;
+        io = await files.openTarget(r.filePath, info);
+      }
+      if (!current()) {
+        await io.close();
+        return null;
+      }
+      job.io = io;
+      return io.info;
+    } catch (e) {
+      return {
+        error:
+          e.message === 'exists'
+            ? 'Такой файл уже есть. Выбери другое имя.'
+            : e.message === 'size'
+              ? 'Максимальный размер файла — 4 ГиБ.'
+              : 'Не удалось открыть файл. Проверь имя и права доступа.',
+      };
+    } finally {
+      s.filePrompt = false;
+      if (!job.io && s.transfer === job) s.transfer = null;
+    }
+  }
+  const job = s.transfer;
+  if (!job?.io || job.id !== id || job.busy) return null;
+  job.busy = true;
+  try {
+    let result = true;
+    if (command === 'read' && job.source) result = await job.io.read();
+    else if (command === 'write' && !job.source) await job.io.write(payload);
+    else if (command === 'finish' && !job.source) {
+      await job.io.finish(payload);
+      if (s.transfer === job) s.transfer = null;
+      return true;
+    } else return null;
+    return s.transfer === job && fileActive(s) ? result : null;
+  } catch {
+    if (s.transfer === job) await cancelFile(s);
+    return null;
+  } finally {
+    job.busy = false;
+  }
+});
+
 ipcMain.on('input', (e, m) => {
-  if (valid(e) && active?.allowed && active.control && active.live && !active.paused)
+  if (
+    valid(e) &&
+    active?.allowed &&
+    active.control &&
+    active.live &&
+    !active.paused &&
+    !active.filePrompt
+  )
     keyboard?.input(m);
+});
+ipcMain.on('guestLeft', (e) => {
+  const s = active;
+  if (valid(e) && s?.role === 'host' && !s.manual && s.allowed) peerEnded(s);
 });
 ipcMain.on('release', (e) => {
   if (valid(e)) keyboard?.release();
@@ -540,6 +678,7 @@ ipcMain.on('live', (e, ok) => {
     clearTimeout(s.deadline);
   } else {
     keyboard?.release();
+    void cancelFile(s);
     grace(s);
   }
 });

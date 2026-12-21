@@ -10,6 +10,7 @@
     <title>FlowDesk</title>
     <link rel="stylesheet" href="style.css" />
     <script defer src="quality.js"></script>
+    <script defer src="transfer.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -249,7 +250,7 @@
                   type="password"
                   maxlength="8000"
                   autocomplete="off"
-                  placeholder="Приглашение FD1 или FD2"
+                  placeholder="ID или приглашение"
                   aria-label="Приглашение с другого компьютера"
                 /><button
                   id="pasteInvite"
@@ -285,8 +286,10 @@
               <div class="field">
                 <svg aria-hidden="true"><use href="#globe" /></svg
                 ><select id="network">
+                  <option value="id">Интернет · по ID</option>
+                  <option value="localId">Локальная сеть · по ID</option>
                   <option value="direct">Интернет · по двум кодам</option>
-                  <option value="lan">Локальная сеть</option>
+                  <option value="lan">Локальная сеть · FD1</option>
                   <option value="vpn">Интернет · Tailscale</option>
                   <option value="cloud">Свой сервер WSS</option>
                 </select>
@@ -333,7 +336,8 @@
               <p id="ownWarning" hidden>Любой с приглашением сможет войти, пока доступ открыт.</p>
             </div>
             <button id="host" class="secondary">
-              <svg aria-hidden="true"><use href="#plus" /></svg> Создать приглашение
+              <svg aria-hidden="true"><use href="#plus" /></svg>
+              <span id="createLabel">Показать мой ID</span>
             </button>
           </section>
         </main>
@@ -363,6 +367,7 @@
                 <svg><use id="pauseSymbol" href="#pauseIcon" /></svg><span id="pauseLabel"></span>
               </button>
               <small id="pauseHint"></small>
+              <button id="hostFile" class="secondary" hidden>Отправить файл</button>
             </div>
             <button class="primary" id="copy" hidden>
               <svg><use id="copySymbol" href="#copyIcon" /></svg><span id="copyLabel"></span>
@@ -422,7 +427,12 @@
           <svg aria-hidden="true"><use href="#point" /></svg
           ><span id="inputLabel">Ввод включён</span></button
         ><select id="profile" aria-label="Качество"></select
-        ><button id="full" aria-label="На весь экран" aria-pressed="false" title="На весь экран · F11">
+        ><button id="viewFile" title="Отправить файл" aria-label="Отправить файл" hidden>
+          <svg viewBox="0 0 24 24">
+            <path d="M20 11 11 20a6 6 0 0 1-8-8l10-10a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9" />
+          </svg>
+        </button>
+        <button id="full" aria-label="На весь экран" aria-pressed="false" title="На весь экран · F11">
           <svg><use id="fullscreenSymbol" href="#expand" /></svg>
         </button>
         <button id="leave" class="danger">
@@ -442,6 +452,10 @@
           <dd id="loss">—</dd>
           <dt>Декодирование</dt>
           <dd id="decode">—</dd>
+          <dt>Последний кадр</dt>
+          <dd id="frameAge">—</dd>
+          <dt>Обновлений видео</dt>
+          <dd id="repairs">0</dd>
           <dt>С начала сеанса</dt>
           <dd id="duration">—</dd>
         </dl>
@@ -449,6 +463,7 @@
         <canvas width="540" height="128" id="plot"></canvas>
         <p>RTT измеряет путь туда и обратно. Обновление картинки занимает дополнительное время.</p>
         <button class="secondary" id="redraw">Обновить изображение</button>
+        <button class="secondary" id="reserve">Включить резервный канал</button>
         <button class="secondary" id="retry">Переподключиться</button>
       </aside>
       <div id="stage" aria-label="Удалённый экран" tabindex="0">
@@ -464,6 +479,13 @@
       </div>
     </div>
 
+    <div id="fileTray" role="status" hidden>
+      <div class="row">
+        <strong id="fileLabel"></strong><button class="link" id="fileCancel">Отменить</button>
+      </div>
+      <progress id="fileProgress" max="1" value="0"></progress>
+      <small id="fileStatus"></small>
+    </div>
     <dialog id="updateDialog" aria-labelledby="updateTitle">
       <div class="row">
         <h2 id="updateTitle">Обновления</h2>
@@ -500,9 +522,29 @@
         </button>
       </div>
       <p>
-        На ПК, экран которого хочешь показать, выбери способ подключения и нажми «Создать приглашение».
+        На первом ПК нажми «Показать мой ID». На втором введи цифры в поле «Другой компьютер» и нажми
+        «Подключиться».
       </p>
       <details open>
+        <summary>Подключение по ID</summary>
+        <p>
+          Для интернета используй 9 цифр, для одной локальной сети — 12. Сверьте проверочный номер
+          голосом. Владелец нажимает «Разрешить» только при совпадении. ID действует 10 минут до входа.
+        </p>
+        <p>
+          Сервис ID на Railway помогает установить прямое соединение. Если сеть его блокирует, попробуй
+          локальный ID или свой WSS с TURN.
+        </p>
+      </details>
+      <details>
+        <summary>Передача файлов</summary>
+        <p>
+          В сеансе WebRTC нажми скрепку у зрителя или «Отправить файл» у владельца. Получатель выбирает
+          новое имя и место сохранения. До 4 ГиБ, по одному файлу. На обоих ПК нужна версия 0.5.0 или
+          новее.
+        </p>
+      </details>
+      <details>
         <summary>Интернет по двум кодам</summary>
         <p>
           Передай FD2 в личном чате. Второй участник вставляет его в поле приглашения, нажимает
@@ -511,7 +553,8 @@
         </p>
         <p>
           Коды содержат сетевые адреса. На обмен есть 3 минуты. Для поиска маршрута используются STUN
-          Google и Cloudflare. При D01 или D02 попробуй Tailscale или WSS с TURN.
+          Google и Cloudflare. При D01 или D02 попробуй Tailscale или WSS с TURN. При D05 создай новые
+          коды.
         </p>
       </details>
       <details id="lanHelp">
@@ -521,8 +564,8 @@
           Передай FD1 второму участнику и сверь номер перед подтверждением.
         </p>
         <p>
-          При L01 или L04 создай новое приглашение. При L02 или L03 проверь адрес и сеть.
-          В общественном Wi-Fi устройства могут быть изолированы. При L05 дождись повторного подключения.
+          При L01 или L04 создай новое приглашение. При L02 или L03 проверь адрес и сеть. В общественном
+          Wi-Fi устройства могут быть изолированы. При L05 дождись повторного подключения.
         </p>
       </details>
       <details>
@@ -536,7 +579,7 @@
         <summary>Свой сервер WSS</summary>
         <p>
           На принимающем ПК укажи адрес доверенного сервера и его ключ. Второму участнику передай только
-          FD1. Настройка TURN описана в инструкции в архиве.
+          FD1. Настройка TURN описана в инструкции на GitHub.
         </p>
       </details>
       <details>
@@ -551,9 +594,9 @@
         <summary>Во время сеанса</summary>
         <p>
           Если владелец разрешил управление, кнопка с указателем отключает или включает передачу твоей
-          мыши и клавиатуры. Показ продолжается. Нажми F11 для полного экрана или Esc для выхода.
-          Если картинка застыла, нажми на FPS и выбери «Обновить изображение». Для резервного
-          канала используй «Переподключиться».
+          мыши и клавиатуры. Показ продолжается. Нажми F11 для полного экрана или Esc для выхода. Если
+          картинка застыла, нажми на FPS и выбери «Обновить изображение». Для резервного канала
+          используй «Переподключиться».
         </p>
       </details>
     </dialog>
