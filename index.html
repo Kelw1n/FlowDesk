@@ -16,22 +16,19 @@
     <svg width="0" height="0" class="icons" aria-hidden="true">
       <defs>
         <symbol id="brand" viewBox="0 0 36 36">
-          <rect width="36" height="36" rx="10" fill="#6ff6d8" stroke="none" />
-          <path d="M8 13h18l-5-5M28 23H10l5 5" stroke="#08151b" stroke-width="3.1" />
+          <rect width="36" height="36" rx="8" fill="#2c54ef" stroke="none" />
+          <path d="M8 13h18l-5-5M28 23H10l5 5" stroke="#ffffff" stroke-width="3.1" />
         </symbol>
         <symbol id="monitor" viewBox="0 0 24 24">
           <rect x="2" y="3" width="20" height="14" rx="2.5" />
           <path d="M12 17v4m-5 0h10m-7-8h4" />
         </symbol>
-        <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+
         <symbol id="point" viewBox="0 0 24 24">
           <path d="m3 3 6 18 3-8 9-4Z" />
           <path d="m15 15 6 6" />
         </symbol>
-        <symbol id="lock" viewBox="0 0 24 24">
-          <rect x="5" y="10" width="14" height="11" rx="2" />
-          <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
-        </symbol>
+
         <symbol id="expand" viewBox="0 0 24 24">
           <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
         </symbol>
@@ -72,59 +69,231 @@
         <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" /></symbol>
         <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" /></symbol>
         <symbol id="checkIcon" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
-        <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></symbol>
-        <symbol id="keyIcon" viewBox="0 0 24 24">
-          <path d="M14 13a6 6 0 1 0-3-3L2 19v3h4v-3h3v-3h2Zm3-6h.1" />
-        </symbol>
+
         <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10m-6-7a9 9 0 1 0 12 0" /></symbol>
-        <symbol id="timer" viewBox="0 0 24 24">
-          <path d="M21 13a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 8v5l3 2M9 1h6" />
-        </symbol>
+
         <symbol id="warn" viewBox="0 0 24 24"><path d="m12 3 10 18H2zM12 10v4m0 3v.2" /></symbol>
+        <symbol id="moon" viewBox="0 0 24 24">
+          <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+        </symbol>
+        <symbol id="sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1" />
+        </symbol>
+        <symbol id="enter" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
       </defs>
     </svg>
     <div id="home">
-      <header>
-        <div class="brand">
-          <svg aria-hidden="true"><use href="#brand" /></svg> FlowDesk
-        </div>
-        <button id="updates" title="Открыть обновления">
-          <svg aria-hidden="true"><use href="#refresh" /></svg> <span id="updateLabel">Обновления</span
-          ><span id="version"></span>
-        </button>
-        <button id="help">
-          <svg aria-hidden="true"><use href="#question" /></svg> Справка
-        </button>
-      </header>
-      <div id="workspace">
-        <div id="hero">
-          <canvas id="wave" width="1720" height="380" aria-hidden="true"></canvas>
-          <h1>Удалённый доступ</h1>
+      <aside id="rail">
+        <header>
+          <div class="brand">
+            <svg aria-hidden="true"><use href="#brand" /></svg> FlowDesk
+          </div>
+          <button
+            id="theme"
+            class="icon"
+            title="Включить тёмную тему"
+            aria-label="Включить тёмную тему"
+          >
+            <svg><use id="themeSymbol" href="#moon" /></svg>
+          </button>
+        </header>
+        <div id="device">
+          <svg id="machine" viewBox="0 0 320 258" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <pattern id="raster" width="3" height="3" patternUnits="userSpaceOnUse">
+                <rect width="3" height="1" fill="#060f63" opacity=".14" />
+              </pattern>
+              <pattern id="grille" width="4" height="6" patternUnits="userSpaceOnUse">
+                <path d="M1 0v6" stroke="#525762" stroke-width="1.7" />
+              </pattern>
+              <pattern id="keys" width="9" height="8" patternUnits="userSpaceOnUse">
+                <rect
+                  x=".6"
+                  y=".6"
+                  width="7.6"
+                  height="6.8"
+                  rx="1"
+                  fill="#aaaeb5"
+                  stroke="#4d5361"
+                  stroke-width=".8"
+                />
+                <rect x="1" y=".5" width="6.5" height="5" rx=".7" fill="#fffdf7" />
+              </pattern>
+            </defs>
+            <g
+              fill="none"
+              stroke="#242935"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.8"
+            >
+              <path
+                stroke="none"
+                fill="#17254c"
+                opacity=".12"
+                d="M39 219l43-38 117-30 84 20-67 44-25-3-39 34z"
+              />
+              <path
+                d="M221 147c45-23 89 6 59 22-18 10-60 12-55 27M76 163c-39-4-48 18-21 25l26 7"
+                stroke-width="3.7"
+              />
+              <path
+                d="M221 146c45-23 89 6 59 22-18 10-60 12-55 27M76 162c-39-4-48 18-21 25l26 7"
+                stroke="#9299a6"
+                stroke-width="1.35"
+              />
+              <path fill="#aaaeb6" d="M78 129l72-31 94 32v26l-56 34-110-24Z" />
+              <path fill="#fcfbf2" d="M74 139l58-33 112 24-56 34z" />
+              <g transform="matrix(1 .217 0 1 74 139)">
+                <rect width="114" height="29" rx="2.5" fill="#dfdfd8" />
+                <path d="M3 2h108" stroke="#fffffa" stroke-width="2" />
+                <path d="M0 24h114" stroke="#8c9199" stroke-width="1" />
+                <path d="M66 8h41v11H66Z" fill="#b9bdbe" stroke-width="1.2" />
+                <path d="M70 12h33" stroke-width="3" />
+                <path d="M94 17h8" stroke-width="1" />
+                <path d="M8 9h8v8H8z" fill="#ff7535" stroke-width="1.2" />
+                <path d="M24 13h7" stroke-width="3" stroke="#747c88" />
+              </g>
+              <path fill="#878e9b" d="M96 141v-13l30-13 91 19v9l-32 19z" />
+              <path fill="#c6c8c8" d="M95 132l90 19v11l-90-20z" />
+              <path fill="#a2a7af" d="M76 38l54-20q5-2 12 0l82 15q6 1 8 6l5 8v74q0 6-7 10l-41 24z" />
+              <path fill="#f3f2e9" d="M76 38l54-20q5-2 12 0l82 15q6 1 8 6l-44 22Z" />
+              <path d="M207 52l3 5v82" stroke="#444b5a" stroke-width="1.3" />
+              <path d="M211 51l3 5v81" stroke="#ecebe4" stroke-width="1.2" />
+              <g transform="matrix(1 -.51 0 1 217 65)">
+                <rect width="17" height="38" fill="url(#grille)" stroke="none" />
+                <path d="M1 47h14m-14 4h14m-14 4h14" stroke-width="1.3" />
+              </g>
+              <path
+                d="m160 28 39 7m-44-5 39 7m-44-5 39 7m-44-5 39 7"
+                stroke="#707682"
+                stroke-width="1.5"
+              />
+              <g transform="matrix(1 .215 0 1 71 36)">
+                <rect x="0" y="0" width="123" height="97" rx="8" fill="#e1e1da" />
+                <path d="M2 85V9Q2 2 10 2h102" stroke="#fffef5" stroke-width="2.5" />
+                <rect
+                  x="9"
+                  y="9"
+                  width="105"
+                  height="72"
+                  rx="8"
+                  fill="#747c8a"
+                  stroke="#525868"
+                  stroke-width="1.2"
+                />
+                <path d="M11 78l7-7 87 1 8 7q-4 3-10 3H20q-6 0-9-4" fill="#f6f5ee" stroke="none" />
+                <rect x="14" y="13" width="96" height="64" rx="9" fill="#151c2d" />
+                <rect
+                  class="phosphor"
+                  x="16"
+                  y="15"
+                  width="92"
+                  height="60"
+                  rx="8"
+                  fill="#325af0"
+                  stroke="none"
+                />
+                <rect x="16" y="15" width="92" height="60" rx="8" fill="url(#raster)" stroke="none" />
+                <path d="M21 34v-9q0-5 5-5h18" stroke="#fff" opacity=".3" stroke-width="2.5" />
+                <g stroke="#fff" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+                  <path class="rest" d="M50 35v6m22-6v6M47 51v3h4v3h20v-3h4v-3" />
+                  <path class="hold" d="M55 35v22m14-22v22" stroke-width="7" />
+                  <path class="transmit" d="M44 40h32l-7-7m9 18H46l7 7" />
+                  <path class="waiting" d="M49 45h1m11 0h1m11 0h1" />
+                </g>
+                <path d="M12 89h12" stroke="#555f70" stroke-width="3.2" />
+                <path d="M27 89h4" stroke="#ff733b" stroke-width="3.2" />
+                <circle cx="107" cy="89" r="3" fill="#f9f8ef" stroke="#676e7a" stroke-width="1.25" />
+              </g>
+              <path fill="#b1b5b9" d="M28 211l33-24 124 25v8l-33 23-124-26z" />
+              <path fill="#edeee6" d="M28 211l33-26 124 26-33 26z" />
+              <path d="M152 237v5m-121-29 118 25" stroke="#eef0e9" stroke-width="1.25" />
+              <g transform="matrix(1 .21 -1 .78 62 188)">
+                <path d="M0 0h116v26H0z" fill="url(#keys)" stroke-width=".85" />
+                <path d="M27 17h50v7H27z" fill="#fdfcf8" stroke-width=".9" />
+                <path d="M1 1h7v5H1z" fill="#ff7945" stroke-width=".9" />
+              </g>
+              <path
+                d="M201 211q-2-5 6-11l10-6c8-4 24 0 24 8q1 6-5 10l-11 7q-12 5-24-4Z"
+                fill="#949ba9"
+              />
+              <path d="M201 211q-1-8 12-16 11-7 24 1 8 5-4 12l-12 8q-8 4-20-5Z" fill="#efefe9" />
+              <path d="M212 197l22 6m-11-3 9-6" stroke-width="1.3" />
+            </g>
+          </svg>
+
+          <h1>Этот компьютер</h1>
           <div class="status" id="status" role="status">Доступ закрыт</div>
+          <div id="displaySize"></div>
         </div>
+        <div id="tools">
+          <button id="updates" title="Открыть обновления">
+            <svg aria-hidden="true"><use href="#refresh" /></svg>
+            <span id="updateLabel">Обновления</span><span id="version"></span>
+          </button>
+          <button id="help">
+            <svg aria-hidden="true"><use href="#question" /></svg> Справка <kbd>F1</kbd>
+          </button>
+        </div>
+      </aside>
+      <div id="workspace">
         <main id="start">
-          <section class="host">
-            <div class="heading">
-              <span class="tile"
-                ><svg aria-hidden="true"><use href="#monitor" /></svg
-              ></span>
-              <div>
-                <div class="cap">Этот компьютер</div>
-                <h2>Открыть доступ</h2>
+          <section class="guest" aria-labelledby="guestTitle">
+            <h2 id="guestTitle">Другой компьютер</h2>
+            <div class="joinRow">
+              <div class="field code">
+                <input
+                  id="invite"
+                  type="password"
+                  maxlength="8000"
+                  autocomplete="off"
+                  placeholder="Приглашение FD1 или FD2"
+                  aria-label="Приглашение с другого компьютера"
+                /><button
+                  id="pasteInvite"
+                  aria-label="Вставить приглашение"
+                  class="paste"
+                  title="Вставить приглашение из буфера"
+                >
+                  <svg aria-hidden="true"><use href="#paste" /></svg> Вставить
+                </button>
               </div>
+
+              <button id="join" class="primary">
+                Подключиться <svg aria-hidden="true"><use href="#enter" /></svg>
+              </button>
             </div>
-            <label for="network">Способ подключения</label>
-            <div class="field">
-              <svg aria-hidden="true"><use href="#globe" /></svg
-              ><select id="network">
-                <option value="direct">Интернет · по двум кодам</option>
-                <option value="lan">Локальная сеть</option>
-                <option value="vpn">Интернет · Tailscale</option>
-                <option value="cloud">Свой сервер WSS</option>
+            <div id="inviteError" class="error" role="alert"></div>
+            <div class="qualityRow">
+              <svg aria-hidden="true"><use href="#sliders" /></svg><label for="quality">Качество</label>
+              <select id="quality" aria-describedby="qualityHint">
+                <option value="auto" selected>Авто · до 1080p / 60 FPS</option>
+                <option value="fast">Быстрое · 720p / 60 FPS</option>
+                <option value="normal">Баланс · 1080p / 60 FPS</option>
+                <option value="detail">Детальное · 1440p / 60 FPS</option>
+                <option value="low">Слабая сеть · 720p / 30 FPS</option>
               </select>
             </div>
-            <div id="manualHint">
-              Отправь приглашение FD2, получи ответ FDR и сверь номер с собеседником.
+            <div id="qualityHint" class="hint" role="status"></div>
+          </section>
+          <section class="host" aria-labelledby="hostTitle">
+            <h2 id="hostTitle">Доступ к этому ПК</h2>
+            <div class="method">
+              <label for="network">Подключение</label>
+              <div class="field">
+                <svg aria-hidden="true"><use href="#globe" /></svg
+                ><select id="network">
+                  <option value="direct">Интернет · по двум кодам</option>
+                  <option value="lan">Локальная сеть</option>
+                  <option value="vpn">Интернет · Tailscale</option>
+                  <option value="cloud">Свой сервер WSS</option>
+                </select>
+              </div>
+            </div>
+            <div id="manualHint" class="hint">
+              На обмен кодами есть 3 минуты. Вход нужно подтвердить.
             </div>
             <div id="local" hidden>
               <div class="row">
@@ -154,54 +323,17 @@
             </div>
             <div class="settings">
               <label class="switch"
-                ><input type="checkbox" role="switch" id="control" checked />Мышь и клавиатура</label
+                ><input type="checkbox" role="switch" id="control" checked />Разрешить управление мышью
+                и клавиатурой</label
               >
               <label id="ownRow" class="switch" hidden
-                ><input type="checkbox" role="switch" id="own" />Вход без подтверждения</label
+                ><input type="checkbox" role="switch" id="own" aria-describedby="ownWarning" />Вход без
+                подтверждения на мой ПК</label
               >
+              <p id="ownWarning" hidden>Любой с приглашением сможет войти, пока доступ открыт.</p>
             </div>
             <button id="host" class="secondary">
               <svg aria-hidden="true"><use href="#plus" /></svg> Создать приглашение
-            </button>
-          </section>
-          <section class="guest">
-            <div class="heading">
-              <span class="tile"
-                ><svg aria-hidden="true"><use href="#point" /></svg
-              ></span>
-              <div>
-                <div class="cap">Другой компьютер</div>
-                <h2>Подключиться</h2>
-              </div>
-            </div>
-            <label for="invite">Приглашение</label>
-            <div class="field code">
-              <svg aria-hidden="true"><use href="#keyIcon" /></svg
-              ><input
-                id="invite"
-                type="password"
-                maxlength="8000"
-                autocomplete="off"
-                placeholder="Код FD1 или FD2"
-              /><button id="pasteInvite" class="paste" title="Вставить приглашение из буфера">
-                <svg aria-hidden="true"><use href="#paste" /></svg> Вставить
-              </button>
-            </div>
-            <div id="inviteError" class="error" role="alert"></div>
-            <label for="quality">Качество видео</label>
-            <div class="field">
-              <svg aria-hidden="true"><use href="#sliders" /></svg
-              ><select id="quality">
-                <option value="auto" selected>Авто · до 1080p / 60 FPS</option>
-                <option value="fast">Быстрое · 720p / 60 FPS</option>
-                <option value="normal">Баланс · 1080p / 60 FPS</option>
-                <option value="detail">Детальное · 1440p / 60 FPS</option>
-                <option value="low">Слабая сеть · 720p / 30 FPS</option>
-              </select>
-            </div>
-            <div class="hint" id="qualityHint"></div>
-            <button id="join" class="primary">
-              Подключиться <svg aria-hidden="true"><use href="#arrow" /></svg>
             </button>
           </section>
         </main>
@@ -216,8 +348,18 @@
             <h2 id="phase" role="status"></h2>
             <p id="detail"></p>
             <strong id="verify" hidden></strong>
+            <dl id="sessionInfo" hidden>
+              <div>
+                <dt>Права гостя</dt>
+                <dd id="grant"></dd>
+              </div>
+              <div>
+                <dt>Передача</dt>
+                <dd id="channelType"></dd>
+              </div>
+            </dl>
             <div id="ownerActions" hidden>
-              <button class="secondary" id="pause">
+              <button class="primary" id="pause">
                 <svg><use id="pauseSymbol" href="#pauseIcon" /></svg><span id="pauseLabel"></span>
               </button>
               <small id="pauseHint"></small>
@@ -226,10 +368,9 @@
               <svg><use id="copySymbol" href="#copyIcon" /></svg><span id="copyLabel"></span>
             </button>
             <div id="replyBox" hidden>
-              <label for="reply">Ответ с другого компьютера</label>
+              <label for="reply">Ответ собеседника</label>
               <div class="field code">
-                <svg aria-hidden="true"><use href="#keyIcon" /></svg
-                ><input
+                <input
                   id="reply"
                   type="password"
                   maxlength="8000"
@@ -249,24 +390,39 @@
             </button>
           </section>
         </main>
+        <footer>
+          <svg><use id="noticeSymbol" href="#shield" /></svg
+          ><span id="note" role="status">Передавай приглашение только тому, кому доверяешь.</span>
+          <button id="fix" class="link" hidden>Как подключиться</button>
+          <button id="dismiss" class="icon" hidden aria-label="Закрыть сообщение">
+            <svg aria-hidden="true"><use href="#close" /></svg></button
+          ><span id="hotkey"></span>
+        </footer>
       </div>
-      <footer>
-        <svg><use id="noticeSymbol" href="#shield" /></svg
-        ><span id="note" role="status">Передавай приглашение только тому, кому доверяешь.</span>
-        <button id="fix" class="link" hidden>Как подключиться</button>
-        <span id="hotkey"></span>
-      </footer>
     </div>
     <div id="viewer" hidden>
       <nav>
         <span class="status" id="access"></span
-        ><button id="meters" title="Статистика соединения" aria-expanded="false">
+        ><button
+          id="meters"
+          aria-controls="metrics"
+          title="Статистика соединения"
+          aria-expanded="false"
+        >
           <svg viewBox="0 0 24 24"><path d="M3 19v-3m5 3v-7m5 7V8m5 11V4" /></svg
           ><span id="stats"></span>
         </button>
         <div class="spacer"></div>
-        <select id="profile" aria-label="Качество"></select
-        ><button id="full" title="На весь экран · F11">
+        <button
+          id="localControl"
+          hidden
+          aria-pressed="true"
+          title="Выключить передачу мыши и клавиатуры"
+        >
+          <svg aria-hidden="true"><use href="#point" /></svg
+          ><span id="inputLabel">Ввод включён</span></button
+        ><select id="profile" aria-label="Качество"></select
+        ><button id="full" aria-label="На весь экран" aria-pressed="false" title="На весь экран · F11">
           <svg><use id="fullscreenSymbol" href="#expand" /></svg>
         </button>
         <button id="leave" class="danger">
@@ -294,7 +450,7 @@
         <p>RTT измеряет путь туда и обратно. Обновление картинки занимает дополнительное время.</p>
         <button class="secondary" id="retry">Переподключиться</button>
       </aside>
-      <div id="stage" tabindex="0">
+      <div id="stage" aria-label="Удалённый экран" tabindex="0">
         <div id="curtain" hidden>
           <svg aria-hidden="true"><use href="#pauseIcon" /></svg> Владелец приостановил показ
         </div>
@@ -329,7 +485,7 @@
       </button>
       <p id="restartHint" hidden>Заверши сеанс, чтобы перезапустить FlowDesk.</p>
       <button id="getFull" class="secondary" hidden>
-        Открыть GitHub Releases <svg aria-hidden="true"><use href="#arrow" /></svg>
+        Открыть GitHub Releases <svg aria-hidden="true"><use href="#enter" /></svg>
       </button>
       <button id="check" class="secondary">
         <svg aria-hidden="true"><use href="#refresh" /></svg> Проверить сейчас
@@ -348,7 +504,7 @@
       <details open>
         <summary>Интернет по двум кодам</summary>
         <p>
-          Передай FD2 в личном чате. Второй участник вставляет его в «Приглашение», нажимает
+          Передай FD2 в личном чате. Второй участник вставляет его в поле приглашения, нажимает
           «Подключиться» и присылает тебе FDR. Вставь ответ и нажми «Сверить номер». Разреши доступ
           только при совпадении номера по голосовой связи.
         </p>
@@ -384,6 +540,14 @@
           Для FD1 можно включить вход без подтверждения на своём ПК. Любой, кто получит приглашение,
           сможет войти с выбранными правами до отключения. Выход гостя оставляет доступ открытым. Чтобы
           отозвать приглашение, нажми «Закрыть доступ» на своём ПК.
+        </p>
+      </details>
+      <details>
+        <summary>Во время сеанса</summary>
+        <p>
+          Если владелец разрешил управление, кнопка с указателем отключает или включает передачу твоей
+          мыши и клавиатуры. Показ продолжается. Нажми F11 для полного экрана или Esc для выхода.
+          Статистика открывается по нажатию на FPS.
         </p>
       </details>
     </dialog>

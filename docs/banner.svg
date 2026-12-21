@@ -1,25 +1,73 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="336" viewBox="0 0 1280 336" role="img" aria-label="FlowDesk — управление компьютером на расстоянии">
-<defs>
- <linearGradient id="bg" x2="1" y2="0.5"><stop stop-color="#112835"/><stop offset="1" stop-color="#101329"/></linearGradient>
- <pattern id="grid" width="27" height="27" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.25" fill="#596397"/></pattern>
- <linearGradient id="line"><stop stop-color="#70f5d6"/><stop offset="1" stop-color="#b4a1ff"/></linearGradient>
-</defs>
-<rect width="1280" height="336" rx="26" fill="url(#bg)"/>
-<rect width="590" height="296" x="669" y="20" rx="20" fill="url(#grid)" opacity=".67"/>
-<g transform="translate(68 70)">
- <rect width="89" height="89" rx="24" fill="#70f5d6"/>
- <path d="M20 33h44L51 20m18 36H25l13 13" fill="none" stroke="#08151b" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="310" viewBox="0 0 1200 310" role="img" aria-label="FlowDesk — удалённый доступ для Windows">
+<rect width="1200" height="310" rx="14" fill="#eff1f5"/>
+<g transform="translate(78 82) scale(2)">
+<rect width="36" height="36" rx="8" fill="#2c54ef"/>
+<path d="M8 13h18l-5-5M28 23H10l5 5" stroke="white" fill="none" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <g font-family="Segoe UI,Arial,sans-serif">
- <text x="183" y="141" font-size="81" font-weight="700" letter-spacing="-4" fill="#f2f6f5">FlowDesk</text>
- <text x="69" y="217" font-size="29" fill="#c6d0cc">Удалённый доступ к компьютеру</text>
- <text x="70" y="267" font-size="17" font-weight="600" letter-spacing="3.5" fill="#70f5d6">WINDOWS  x64    /    WebRTC</text>
+<text x="171" y="146" font-size="82" font-weight="700" letter-spacing="-4" fill="#181b24">FlowDesk</text>
+<text x="79" y="217" font-size="32" fill="#505766">Удалённый доступ для Windows</text>
 </g>
-<g fill="#101725" stroke-linejoin="round" stroke-linecap="round" stroke-width="3">
- <g stroke="#457884"><rect x="735" y="62" width="285" height="162" rx="14"/><path d="M877 225v24m-42 0h84"/></g>
- <rect x="753" y="80" width="249" height="126" rx="7" fill="#102633"/>
- <g stroke="#8277ba"><rect x="978" y="119" width="223" height="135" rx="13"/><path d="M953 265h273l-16 13H969Z"/></g>
- <rect x="994" y="135" width="191" height="103" rx="6" fill="#171a31"/>
- <path d="M800 127h112c52 0 50 62 100 62h113m-25-24 25 24-25 24" fill="none" stroke="url(#line)" stroke-width="8"/>
- <circle cx="800" cy="127" r="12" fill="#70f5d6"/>
-</g></svg>
+<g transform="translate(774 5) scale(1.16)">
+<defs>
+<pattern id="raster" width="3" height="3" patternUnits="userSpaceOnUse"><rect width="3" height="1" fill="#060f63" opacity=".14"/></pattern>
+<pattern id="grille" width="4" height="6" patternUnits="userSpaceOnUse"><path d="M1 0v6" stroke="#525762" stroke-width="1.7"/></pattern>
+<pattern id="keys" width="9" height="8" patternUnits="userSpaceOnUse"><rect x=".6" y=".6" width="7.6" height="6.8" rx="1" fill="#aaaeb5" stroke="#4d5361" stroke-width=".8"/><rect x="1" y=".5" width="6.5" height="5" rx=".7" fill="#fffdf7"/></pattern>
+</defs>
+<g fill="none" stroke="#242935" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">
+<path stroke="none" fill="#17254c" opacity=".12" d="M39 219l43-38 117-30 84 20-67 44-25-3-39 34z"/>
+<path d="M221 147c45-23 89 6 59 22-18 10-60 12-55 27M76 163c-39-4-48 18-21 25l26 7" stroke-width="3.7"/>
+<path d="M221 146c45-23 89 6 59 22-18 10-60 12-55 27M76 162c-39-4-48 18-21 25l26 7" stroke="#9299a6" stroke-width="1.35"/>
+<path fill="#aaaeb6" d="M78 129l72-31 94 32v26l-56 34-110-24Z"/>
+<path fill="#fcfbf2" d="M74 139l58-33 112 24-56 34z"/>
+<g transform="matrix(1 .217 0 1 74 139)">
+<rect width="114" height="29" rx="2.5" fill="#dfdfd8"/>
+<path d="M3 2h108" stroke="#fffffa" stroke-width="2"/>
+<path d="M0 24h114" stroke="#8c9199" stroke-width="1"/>
+<path d="M66 8h41v11H66Z" fill="#b9bdbe" stroke-width="1.2"/>
+<path d="M70 12h33" stroke-width="3"/><path d="M94 17h8" stroke-width="1"/>
+<path d="M8 9h8v8H8z" fill="#ff7535" stroke-width="1.2"/>
+<path d="M24 13h7" stroke-width="3" stroke="#747c88"/>
+</g>
+<path fill="#878e9b" d="M96 141v-13l30-13 91 19v9l-32 19z"/>
+<path fill="#c6c8c8" d="M95 132l90 19v11l-90-20z"/>
+<path fill="#a2a7af" d="M76 38l54-20q5-2 12 0l82 15q6 1 8 6l5 8v74q0 6-7 10l-41 24z"/>
+<path fill="#f3f2e9" d="M76 38l54-20q5-2 12 0l82 15q6 1 8 6l-44 22Z"/>
+<path d="M207 52l3 5v82" stroke="#444b5a" stroke-width="1.3"/>
+<path d="M211 51l3 5v81" stroke="#ecebe4" stroke-width="1.2"/>
+<g transform="matrix(1 -.51 0 1 217 65)">
+<rect width="17" height="38" fill="url(#grille)" stroke="none"/>
+<path d="M1 47h14m-14 4h14m-14 4h14" stroke-width="1.3"/>
+</g>
+<path d="m160 28 39 7m-44-5 39 7m-44-5 39 7m-44-5 39 7" stroke="#707682" stroke-width="1.5"/>
+<g transform="matrix(1 .215 0 1 71 36)">
+<rect x="0" y="0" width="123" height="97" rx="8" fill="#e1e1da"/>
+<path d="M2 85V9Q2 2 10 2h102" stroke="#fffef5" stroke-width="2.5"/>
+<rect x="9" y="9" width="105" height="72" rx="8" fill="#747c8a" stroke="#525868" stroke-width="1.2"/>
+<path d="M11 78l7-7 87 1 8 7q-4 3-10 3H20q-6 0-9-4" fill="#f6f5ee" stroke="none"/>
+<rect x="14" y="13" width="96" height="64" rx="9" fill="#151c2d"/>
+<rect class="phosphor" x="16" y="15" width="92" height="60" rx="8" fill="#325af0" stroke="none"/>
+<rect x="16" y="15" width="92" height="60" rx="8" fill="url(#raster)" stroke="none"/>
+<path d="M21 34v-9q0-5 5-5h18" stroke="#fff" opacity=".3" stroke-width="2.5"/>
+<g stroke="#fff" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+<path class="rest" d="M50 35v6m22-6v6M47 51v3h4v3h20v-3h4v-3"/>
+
+
+
+</g>
+<path d="M12 89h12" stroke="#555f70" stroke-width="3.2"/>
+<path d="M27 89h4" stroke="#ff733b" stroke-width="3.2"/>
+<circle cx="107" cy="89" r="3" fill="#f9f8ef" stroke="#676e7a" stroke-width="1.25"/>
+</g>
+<path fill="#b1b5b9" d="M28 211l33-24 124 25v8l-33 23-124-26z"/>
+<path fill="#edeee6" d="M28 211l33-26 124 26-33 26z"/>
+<path d="M152 237v5m-121-29 118 25" stroke="#eef0e9" stroke-width="1.25"/>
+<g transform="matrix(1 .21 -1 .78 62 188)">
+<path d="M0 0h116v26H0z" fill="url(#keys)" stroke-width=".85"/>
+<path d="M27 17h50v7H27z" fill="#fdfcf8" stroke-width=".9"/>
+<path d="M1 1h7v5H1z" fill="#ff7945" stroke-width=".9"/>
+</g>
+<path d="M201 211q-2-5 6-11l10-6c8-4 24 0 24 8q1 6-5 10l-11 7q-12 5-24-4Z" fill="#949ba9"/>
+<path d="M201 211q-1-8 12-16 11-7 24 1 8 5-4 12l-12 8q-8 4-20-5Z" fill="#efefe9"/>
+<path d="M212 197l22 6m-11-3 9-6" stroke-width="1.3"/>
+</g></g></svg>

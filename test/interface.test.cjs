@@ -104,3 +104,85 @@ test('clipboard cleanup only clears the code that was copied', async () => {
   await h.uncopy();
   assert.equal(await h.clipboard.readText(), 'new user text');
 });
+
+// Run the renderer with a recording data channel and no OS access.
+function renderer(preferences = {}) {
+  const elements = new Map(),
+    sent = [];
+  function element(id) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        hidden: true,
+        value: id === 'quality' ? 'auto' : '',
+        classList: {
+          toggle() {},
+          contains() {
+            return false;
+          },
+        },
+        focus() {},
+        setAttribute() {},
+      });
+    }
+    return elements.get(id);
+  }
+  const context = vm.createContext({
+    document: { getElementById: element, documentElement: element('html'), addEventListener() {} },
+    window: { desk: { theme() {}, on() {}, init: () => new Promise(() => {}) } },
+    localStorage: {
+      getItem: (key) => preferences[key] ?? null,
+      setItem: (key, value) => {
+        preferences[key] = value;
+      },
+    },
+    Quality: require('../quality.js').Quality,
+    setInterval() {},
+    testChannel: { readyState: 'open', send: (json) => sent.push(JSON.parse(json).t) },
+  });
+  const run = (source) => vm.runInContext(source, context);
+  run(fs.readFileSync(path.join(root, 'app.js'), 'utf8'));
+  run("role='view'; live=true; chan=testChannel; renderInput()");
+  return { element, sent, run };
+}
+test('view-only never enables control, and disabling input releases held keys', () => {
+  const { element, sent, run } = renderer();
+  const press = () =>
+    element('stage').onkeydown({ type: 'keydown', code: 'KeyA', preventDefault() {} });
+  assert.equal(element('localControl').hidden, true);
+  element('localControl').onclick();
+  press();
+  assert.deepEqual(sent, []);
+  run('control=true;renderInput()');
+  press();
+  element('localControl').onclick();
+  press();
+  assert.deepEqual(sent, ['key', 'release']);
+  element('localControl').onclick();
+  press();
+  assert.deepEqual(sent, ['key', 'release', 'key']);
+});
+test('input is suppressed when paused, recovering, disconnected or inspecting statistics', () => {
+  const { run, element, sent } = renderer();
+  run('control=true;renderInput()');
+  for (const block of [
+    'paused=true',
+    'live=false',
+    "$('recovery').hidden=false",
+    "$('metrics').hidden=false",
+  ]) {
+    run("paused=false;live=true;$('metrics').hidden=$('recovery').hidden=true;" + block);
+    element('stage').onkeydown({ type: 'keydown', code: 'KeyA', preventDefault() {} });
+    assert.equal(run('maySendInput()'), false);
+  }
+  assert.deepEqual(sent, []);
+});
+test('preferences remember display choices and ignore invalid quality values', () => {
+  const prefs = { quality: 'not-a-profile' };
+  const { element } = renderer(prefs);
+  assert.equal(element('quality').value, 'auto');
+  element('quality').value = 'detail';
+  element('quality').onchange();
+  element('theme').onclick();
+  assert.deepEqual(prefs, { quality: 'detail', theme: 'dark' });
+  assert.equal(renderer(prefs).element('quality').value, 'detail');
+});

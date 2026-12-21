@@ -198,7 +198,7 @@ function directStart(s, o) {
   s.deadline = setTimeout(() => {
     if (active === s && !s.live) stop('Срок кода истёк. Создай новое приглашение.');
   }, 180000);
-  post('manual', { ...params, id: s.id });
+  post('manual', { ...params, id: s.id, expires: Date.now() + 180000 });
 }
 async function acceptDirect(s, code) {
   if (!s?.manual || s.role !== 'host' || s.allowed || s.pending || !s.invite) return;
@@ -408,7 +408,14 @@ async function start(o) {
 function valid(e) {
   return win && !win.isDestroyed() && e.senderFrame === win.webContents.mainFrame;
 }
-ipcMain.handle('init', (e) => valid(e) && { ips: addresses(), hotkey, pauseKey, appVersion });
+function displaySize() {
+  const { size, scaleFactor } = screen.getPrimaryDisplay();
+  return Math.round(size.width * scaleFactor) + ' × ' + Math.round(size.height * scaleFactor);
+}
+ipcMain.handle(
+  'init',
+  (e) => valid(e) && { ips: addresses(), hotkey, pauseKey, appVersion, display: displaySize() },
+);
 // Return only the expected FlowDesk code. Never expose a general clipboard reader.
 ipcMain.handle('pasteCode', async (e, field) => {
   if (!valid(e) || !win.isFocused()) return '';
@@ -461,6 +468,10 @@ ipcMain.handle('copy', async (e) => {
 ipcMain.on('stop', (e) => {
   if (valid(e)) stop();
 });
+ipcMain.on('theme', (e, mode) => {
+  if (valid(e) && (mode === 'light' || mode === 'dark'))
+    require('electron').nativeTheme.themeSource = mode;
+});
 ipcMain.on('fullscreen', (e) => {
   if (valid(e) && active?.role === 'view') win.setFullScreen(!win.isFullScreen());
 });
@@ -498,13 +509,13 @@ ipcMain.on('live', (e, ok) => {
   }
 });
 app.whenReady().then(() => {
-  require('electron').nativeTheme.themeSource = 'dark';
+  require('electron').nativeTheme.themeSource = 'light';
   win = new BrowserWindow({
-    width: 1100,
-    height: 760,
+    width: 1000,
+    height: 684,
     minWidth: 850,
-    minHeight: 668,
-    backgroundColor: '#080c15',
+    minHeight: 630,
+    backgroundColor: '#ffffff',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -555,6 +566,7 @@ app.whenReady().then(() => {
   for (const name of ['lock-screen', 'suspend'])
     powerMonitor.on(name, () => stop('Доступ отключён при блокировке или переходе в сон'));
   screen.on('display-metrics-changed', () => {
+    post('display', { display: displaySize() });
     if (
       active?.allowed &&
       active.primary !== undefined &&

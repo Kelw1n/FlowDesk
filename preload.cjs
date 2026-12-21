@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('desk', {
   acceptDirect: (code) => ipcRenderer.invoke('acceptDirect', code),
   pause: () => ipcRenderer.send('pause'),
   stop: () => ipcRenderer.send('stop'),
+  theme: (mode) => ipcRenderer.send('theme', mode),
   fullscreen: () => ipcRenderer.send('fullscreen'),
   signal: (m) => ipcRenderer.send('signal', m),
   input: (m) => ipcRenderer.send('input', m),

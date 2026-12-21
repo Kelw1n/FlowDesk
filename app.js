@@ -13,6 +13,34 @@ const modes = {
 };
 const id = () => crypto.randomUUID().replaceAll('-', '');
 const profile = (v) => (Object.hasOwn(modes, v) ? v : 'normal');
+// Only display preferences survive a restart. Connection details stay in memory.
+function preference(key, value) {
+  try {
+    if (value !== undefined) localStorage.setItem(key, value);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function applyTheme(dark) {
+  document.documentElement.classList.toggle('dark', dark);
+  $('themeSymbol').setAttribute('href', dark ? '#sun' : '#moon');
+  $('theme').title = dark ? 'Включить светлую тему' : 'Включить тёмную тему';
+  $('theme').setAttribute('aria-label', $('theme').title);
+  api.theme(dark ? 'dark' : 'light');
+}
+$('theme').onclick = () => {
+  const dark = !document.documentElement.classList.contains('dark');
+  applyTheme(dark);
+  preference('theme', dark ? 'dark' : 'light');
+};
+applyTheme(preference('theme') === 'dark');
+const savedQuality = preference('quality');
+if (Object.hasOwn(modes, savedQuality)) $('quality').value = savedQuality;
+let qualityConfirmed = false;
+let inputEnabled = true,
+  requestedProfile = 'normal',
+  tuning = Promise.resolve();
 let manual = false,
   paused = false,
   started = 0,
@@ -61,16 +89,23 @@ const lobby = (kind, phase, detail) => {
   msg(phase);
   $('detail').textContent = detail;
   $('copy').hidden = true;
+  $('sessionInfo').hidden = $('ownerActions').hidden = true;
 };
 let installedVersion = '',
   fullscreen = false,
   firstFrame = false;
 function notice(message = 'Передавай приглашение только тому, кому доверяешь.', error = false) {
+  $('dismiss').hidden = !error;
   $('note').textContent = message;
   $('note').classList.toggle('error', error);
   $('noticeSymbol').setAttribute('href', error ? '#warn' : '#shield');
   $('fix').hidden = !/^D0[1-4]/.test(message);
 }
+$('dismiss').onclick = () => notice();
+$('key').oninput = $('url').oninput = () => notice();
+$('own').onchange = () => {
+  $('ownWarning').hidden = !$('own').checked;
+};
 function cancelAction(label, icon = 'close') {
   $('cancelLabel').textContent = label;
   $('stopSymbol').setAttribute('href', '#' + icon);
@@ -80,6 +115,7 @@ function network() {
   $('manualHint').hidden = v !== 'direct';
   $('ownRow').hidden = $('own').disabled = v === 'direct';
   if (v === 'direct') $('own').checked = false;
+  $('own').onchange();
   $('cloud').hidden = v !== 'cloud';
   $('local').hidden = ['cloud', 'direct'].includes(v);
   const old = $('ip').value;
@@ -94,6 +130,7 @@ function network() {
 async function refresh() {
   const data = await api.init();
   ips = data.ips;
+  $('displaySize').textContent = data.display;
   installedVersion = 'v' + data.appVersion;
   if (!$('updates').classList.contains('new')) $('version').textContent = installedVersion;
   $('installed').textContent = installedVersion;
@@ -112,8 +149,7 @@ $('rescan').onclick = async () => {
   $('rescan').disabled = true;
   try {
     await refresh();
-    if (!role)
-      notice(ips.length ? 'Список сетевых адресов обновлён.' : 'Нет доступных сетевых адресов.');
+    if (!role) notice($('ip').value ? 'Список сетевых адресов обновлён.' : $('ip').options[0].text);
   } finally {
     $('rescan').disabled = false;
   }
@@ -131,7 +167,10 @@ for (const [field, button] of [
   ['reply', 'pasteReply'],
 ]) {
   $(field).setAttribute('aria-describedby', field + 'Error');
-  $(field).oninput = () => fieldError(field);
+  $(field).oninput = () => {
+    fieldError(field);
+    if (field === 'invite' && !$('dismiss').hidden) notice();
+  };
   $(button).onclick = async (event) => {
     if (!event.isTrusted) return;
     const generation = version;
@@ -143,13 +182,14 @@ for (const [field, button] of [
         field === 'reply' ? 'Скопируй ответ FDR целиком.' : 'Скопируй приглашение FD1 или FD2 целиком.',
       );
     $(field).value = value;
-    fieldError(field);
+    $(field).oninput();
     $(field).focus();
   };
 }
 $('quality').onchange = () => {
+  preference('quality', $('quality').value);
   $('qualityHint').textContent = {
-    auto: 'Качество подстраивается под скорость сети и нагрузку на компьютер.',
+    auto: 'Разрешение и частота кадров зависят от скорости соединения.',
     normal: 'Для повседневной работы. До 10 Мбит/с.',
     low: 'Для нестабильного Wi-Fi и мобильной сети. До 1,6 Мбит/с.',
     detail: 'Для мелкого текста и больших экранов. До 18 Мбит/с.',
@@ -174,6 +214,7 @@ $('reply').onkeydown = (e) => {
   if (e.key === 'Enter') $('accept').click();
 };
 function toggleStats(open) {
+  if (open && role === 'view' && live && control) send({ t: 'release' });
   $('metrics').hidden = !open;
   $('meters').setAttribute('aria-expanded', String(open));
   if (open) $('closeMetrics').focus();
@@ -211,38 +252,66 @@ function plot() {
     ctx.lineTo(530 - (historyRTT.length - 1 - i) * 8.8, 115 - (historyRTT[i] / max) * 104);
   ctx.lineWidth = 4;
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#70f5d6';
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
   ctx.stroke();
   $('latency').textContent = rtt + ' мс';
 }
+function renderInput() {
+  $('access').textContent = paused ? 'Пауза' : control && inputEnabled ? 'Управление' : 'Просмотр';
+  $('access').classList.toggle('wait', paused);
+  $('localControl').hidden = !control;
+  $('localControl').disabled = !live || paused;
+  $('localControl').setAttribute('aria-pressed', String(inputEnabled));
+  $('localControl').title = inputEnabled
+    ? 'Отключить передачу мыши и клавиатуры'
+    : 'Включить передачу мыши и клавиатуры';
+  $('localControl').setAttribute('aria-label', $('localControl').title);
+  $('inputLabel').textContent = inputEnabled ? 'Ввод включён' : 'Ввод отключён';
+}
+$('localControl').onclick = () => {
+  if (role !== 'view' || !control || !live || paused) return;
+  if (inputEnabled) send({ t: 'release' });
+  inputEnabled = !inputEnabled;
+  renderInput();
+  stage.focus();
+};
 function privacy(value) {
   paused = value === true;
   if (role === 'view') {
     $('curtain').hidden = !paused;
-    $('access').textContent = paused ? 'Пауза' : control ? 'Управление' : 'Просмотр';
-    $('access').classList.toggle('wait', paused);
+    renderInput();
     return;
   }
   if (local) for (const track of local.getVideoTracks()) track.enabled = !paused;
   if (!live) return;
+  $('sessionInfo').hidden = false;
+  $('grant').textContent = control ? 'Мышь и клавиатура' : 'Только просмотр';
+  $('channelType').textContent = paused ? 'Остановлена' : backup ? 'Резервный канал' : 'WebRTC';
   $('home').classList.toggle('paused', paused);
   $('status').className = 'status on';
   $('pauseSymbol').setAttribute('href', paused ? '#play' : '#pauseIcon');
   $('pauseLabel').textContent = paused ? 'Продолжить показ' : 'Приостановить показ';
   $('status').textContent = paused ? 'Пауза' : 'Идёт сеанс';
-  msg(paused ? 'Показ на паузе' : control ? 'Компьютером управляют' : 'Экран транслируется');
+  msg(paused ? 'Показ на паузе' : control ? 'Управление разрешено' : 'Экран транслируется');
   $('detail').textContent = paused
     ? 'Гость не видит экран и не может управлять компьютером.'
-    : (backup ? 'Резервная передача. ' : '') + 'Нажми «Закрыть доступ», чтобы завершить сеанс.';
+    : 'Собеседник видит основной экран. Показ можно поставить на паузу в любой момент.';
   send({ t: 'privacy', paused });
 }
 
 $('help').onclick = () => $('guide').showModal();
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'F1' || !$('viewer').hidden || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  if (!event.repeat) $('help').click();
+});
 $('done').onclick = () => $('guide').close();
 $('profile').innerHTML = $('quality').innerHTML;
 $('profile').onchange = () => {
   adaptive = new Quality();
   if (!live || backup) return;
+  $('quality').value = $('profile').value;
+  $('quality').onchange();
   send({ t: 'quality', mode: $('profile').value });
   stage.focus();
 };
@@ -272,9 +341,7 @@ $('copy').onclick = async () => {
   if (generation !== version || $('copy').hidden) return;
   resetCopy();
   $('copySymbol').setAttribute('href', ok ? '#checkIcon' : '#warn');
-  $('copyLabel').textContent = ok
-    ? 'Скопировано · буфер очистится через минуту'
-    : 'Не удалось скопировать. Повторить';
+  $('copyLabel').textContent = ok ? 'Скопировано на минуту' : 'Не удалось скопировать. Повторить';
   copyNotice = setTimeout(resetCopy, 3000);
 };
 function start(side) {
@@ -297,6 +364,8 @@ function start(side) {
       return $('key').focus();
     }
   }
+  inputEnabled = true;
+  requestedProfile = 'normal';
   role = side;
   manual = role === 'host' ? $('network').value === 'direct' : invite.startsWith('FD2.');
   resetCopy();
@@ -305,7 +374,7 @@ function start(side) {
   cancelAction('Отменить');
   $('replyBox').hidden = $('verify').hidden = $('ownerActions').hidden = true;
   $('reply').value = '';
-  $('replyError').textContent = '';
+
   started = deadline = 0;
   updateClock();
   historyRTT = [];
@@ -333,9 +402,11 @@ function start(side) {
 }
 function dispose(all = false) {
   version++;
+  tuning = Promise.resolve();
   firstFrame = false;
   $('recovery').hidden = true;
   $('stats').textContent = 'Статистика';
+  ignoredPointers.clear();
   for (const key of ['size', 'route', 'loss', 'decode', 'latency']) $(key).textContent = '—';
   $('plot').getContext('2d').clearRect(0, 0, 540, 128);
   historyRTT = [];
@@ -390,6 +461,9 @@ function end(reason) {
   $('viewer').hidden = $('lobby').hidden = true;
   $('status').className = 'status';
   $('status').textContent = 'Доступ закрыт';
+  $('grant').textContent = $('channelType').textContent = '';
+  $('sessionInfo').hidden = true;
+  $('own').onchange();
   notice(
     reason || 'Сеанс остановлен.',
     !!reason && !['Сеанс завершён', 'Доступ отключён горячей клавишей'].includes(reason),
@@ -420,6 +494,10 @@ $('restart').onclick = () => {
 $('getFull').onclick = () => api.downloadPage();
 $('check').onclick = () => api.check();
 api.on((m) => {
+  if (m.t === 'display') {
+    $('displaySize').textContent = m.display;
+    return;
+  }
   if (m.t === 'update') {
     const text = {
       dev: 'Проверка доступна в сборке Windows x64.',
@@ -463,6 +541,7 @@ api.on((m) => {
     $('fullscreenSymbol').setAttribute('href', fullscreen ? '#shrink' : '#expand');
     $('full').title = fullscreen ? 'Выйти из полного экрана · F11' : 'На весь экран · F11';
     $('full').setAttribute('aria-pressed', String(fullscreen));
+    $('full').setAttribute('aria-label', $('full').title);
     return;
   }
   if (m.t === 'end') {
@@ -474,7 +553,7 @@ api.on((m) => {
     manual = true;
     ice = m.ice;
     control = m.control;
-    deadline = Date.now() + 180000;
+    deadline = m.expires;
     updateClock();
     msg('Собираю адреса для прямой связи…');
     const generation = version;
@@ -484,6 +563,7 @@ api.on((m) => {
   }
   if (m.t === 'directAnswer') {
     $('replyBox').hidden = $('copy').hidden = true;
+    $('status').textContent = 'Подключение';
     cancelAction('Остановить подключение');
     $('reply').value = '';
     msg('Проверяю прямой маршрут…');
@@ -502,15 +582,14 @@ api.on((m) => {
     dispose(true);
     paused = false;
     started = 0;
-    $('ownerActions').hidden = true;
+    $('ownerActions').hidden = $('sessionInfo').hidden = true;
     deadline = m.expires || 0;
     $('home').classList.remove('paused');
     resetCopy();
     cancelAction(m.own ? 'Закрыть доступ' : 'Отозвать приглашение', 'power');
-    $('status').className = 'status';
+    $('status').className = m.own ? 'status on' : 'status wait';
     updateClock();
     $('status').textContent = m.own ? 'Личный доступ' : 'Ожидание';
-    $('status').classList.add('on');
     lobby(
       'Этот компьютер',
       m.own ? 'Личный доступ включён' : 'Приглашение готово',
@@ -557,9 +636,11 @@ function setLive(ok) {
   if (ok === live) return;
   live = ok;
   api.live(ok);
-  $('retry').disabled = $('profile').disabled = !ok || backup;
+  $('retry').disabled = !ok;
+  $('profile').disabled = !ok || backup;
   if (!ok) {
-    $('ownerActions').hidden = true;
+    $('localControl').disabled = true;
+    $('ownerActions').hidden = $('sessionInfo').hidden = true;
     if (!manual && role === 'view' && sid) {
       recovering = true;
       $('metrics').hidden = true;
@@ -591,21 +672,24 @@ function setLive(ok) {
   } else {
     $('curtain').hidden = !paused;
     $('retry').hidden = manual;
-    $('retry').disabled = false;
+    $('profile').hidden = backup;
+    $('profile').title = 'Качество видео';
     $('recovery').hidden = backup || firstFrame;
     $('recovery').textContent = 'Жду первый кадр…';
     if (manual) {
       send({ t: 'quality', mode: $('profile').value });
+      // Older hosts ignore quality until capture starts. Resend only if they haven't acknowledged it.
       const connectedPeer = pc;
+      qualityConfirmed = false;
       setTimeout(() => {
-        if (pc === connectedPeer && live) send({ t: 'quality', mode: $('profile').value });
+        if (pc === connectedPeer && live && !qualityConfirmed)
+          send({ t: 'quality', mode: $('profile').value });
       }, 1500);
     }
     $('lobby').hidden = $('home').hidden = true;
     $('viewer').hidden = false;
     privacy(paused);
     $('access').classList.add('on');
-    $('profile').disabled = backup;
     $('stats').textContent = 'Статистика';
     stage.focus();
   }
@@ -637,16 +721,25 @@ function received(m, unreliable = false) {
     return;
   }
   if (m.t === 'pong') {
-    if (role === 'view' && typeof m.paused === 'boolean') privacy(m.paused);
+    if (!Number.isSafeInteger(m.at) || m.at > Date.now() || Date.now() - m.at > 60000) return;
+    if (role === 'view' && typeof m.paused === 'boolean' && paused !== m.paused) privacy(m.paused);
     rtt = Date.now() - m.at;
     lastSeen = Date.now();
     return;
   }
-  if (role !== 'host' || !live) return;
-  if (m.t === 'quality') {
-    tune(profile(m.mode)).catch(console.warn);
+  if (m.t === 'qualityReceived' && role === 'view') {
+    qualityConfirmed = true;
     return;
   }
+  if (role !== 'host') return;
+  if (m.t === 'quality') {
+    requestedProfile = profile(m.mode);
+    if (manual) send({ t: 'qualityReceived' });
+    if (live || (manual && local)) tune(requestedProfile).catch(console.warn);
+    return;
+  }
+  if (!live) return;
+
   if (!control || paused) return;
   if (m.t === 'move' && m.seq <= lastSeq) return;
   if (Number.isSafeInteger(m.seq)) lastSeq = Math.max(lastSeq, m.seq);
@@ -703,7 +796,16 @@ function peer(session) {
   }
   return p;
 }
-async function tune(mode) {
+function tune(mode) {
+  const generation = version;
+  tuning = tuning
+    .catch(() => {})
+    .then(() => {
+      if (version === generation) return tuneTrack(mode);
+    });
+  return tuning;
+}
+async function tuneTrack(mode) {
   const [width, height, fps, rate] = modes[profile(mode)];
   const track = local?.getVideoTracks()[0];
   if (!track) return;
@@ -758,18 +860,20 @@ async function setupManual(m) {
   if (role === 'host') {
     lobby(
       'Прямое соединение',
-      'Отправь приглашение',
-      'Отправь код FD2 в личном чате. Вставь ответ FDR от собеседника и сверь номер. Экран пока закрыт.',
+      'Передай приглашение',
+      'Скопируй FD2 и отправь его в личном чате. Когда собеседник пришлёт ответ FDR, вставь его ниже.',
     );
     $('replyBox').hidden = false;
+    cancelAction('Отозвать приглашение');
   } else {
     lobby(
       'Прямое соединение',
-      'Отправь ответ',
+      'Верни код ответа',
       'Передай владельцу код FDR и сравни с ним этот номер голосом. После подтверждения откроется экран.',
     );
     $('verify').hidden = false;
     $('verify').textContent = result.number;
+    cancelAction('Отменить подключение');
     resetCopy();
   }
   $('copy').hidden = false;
@@ -833,7 +937,7 @@ async function finishManual(sdp) {
     }
     local = stream;
     if (chan?.readyState === 'open') setLive(true);
-    await tune('normal');
+    await tune(requestedProfile);
   } catch (e) {
     if (pc !== p) return;
     if (p.connectionState === 'connected') {
@@ -1076,6 +1180,17 @@ setInterval(() => {
     else if (backup && now - begin > 6500 && now - requestTime > 6500) request(true);
   }
 }, 1000);
+function maySendInput() {
+  return (
+    role === 'view' &&
+    control &&
+    inputEnabled &&
+    live &&
+    !paused &&
+    $('recovery').hidden &&
+    $('metrics').hidden
+  );
+}
 function position(e, clamp = false) {
   const r = stage.getBoundingClientRect();
   const w = backup ? frame.naturalWidth : video.videoWidth,
@@ -1088,8 +1203,9 @@ function position(e, clamp = false) {
   return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), seq: ++seq };
 }
 let lastMove = 0;
+const ignoredPointers = new Set();
 stage.onpointermove = (e) => {
-  if (!live || paused || !control || performance.now() - lastMove < (backup ? 22 : 5)) return;
+  if (!maySendInput() || performance.now() - lastMove < (backup ? 22 : 5)) return;
   const point = position(e, !!e.buttons);
   if (point) {
     lastMove = performance.now();
@@ -1097,7 +1213,16 @@ stage.onpointermove = (e) => {
   }
 };
 stage.onpointerdown = stage.onpointerup = (e) => {
-  if (!live || paused || !control) return;
+  if (e.type === 'pointerup' && ignoredPointers.delete(e.pointerId)) return;
+  if (e.type === 'pointerdown') ignoredPointers.delete(e.pointerId);
+  if (!$('metrics').hidden) {
+    if (e.type === 'pointerdown') {
+      ignoredPointers.add(e.pointerId);
+      toggleStats(false);
+    }
+    return;
+  }
+  if (!maySendInput()) return;
   e.preventDefault();
   stage.focus();
   const down = e.type === 'pointerdown',
@@ -1110,14 +1235,14 @@ stage.oncontextmenu = (e) => e.preventDefault();
 stage.onwheel = (e) => {
   e.preventDefault();
   const p = position(e);
-  if (!paused && control && live && p && e.deltaY)
-    send({ t: 'wheel', delta: e.deltaY > 0 ? -120 : 120, ...p });
+  if (maySendInput() && p && e.deltaY) send({ t: 'wheel', delta: e.deltaY > 0 ? -120 : 120, ...p });
 };
 document.addEventListener(
   'keydown',
   (event) => {
     if ($('viewer').hidden || (event.code !== 'F11' && event.code !== 'Escape')) return;
     if (event.code === 'Escape' && $('metrics').hidden && !fullscreen) return;
+    if (event.code === 'Escape') localEscape = true;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
@@ -1126,9 +1251,17 @@ document.addEventListener(
   },
   true,
 );
+let localEscape = false;
 stage.onkeydown = stage.onkeyup = (e) => {
+  if (e.code === 'Escape') {
+    if (e.type === 'keyup' && localEscape) {
+      localEscape = false;
+      return;
+    }
+    if (e.type === 'keydown') localEscape = false;
+  }
   if (e.code === 'F11' || !$('recovery').hidden) return;
-  if (!control || paused || !live) return;
+  if (!maySendInput()) return;
   e.preventDefault();
   send({ t: 'key', code: e.code, down: e.type === 'keydown' });
 };
@@ -1139,87 +1272,3 @@ stage.onblur =
       if (role === 'view' && live) send({ t: 'release' });
     };
 refresh();
-
-// Render once, so the idle window and a captured host desktop need no animation loop.
-function drawSignal(canvas) {
-  const ctx = canvas.getContext('2d');
-  ctx.scale(2, 2);
-  let seed = 488;
-  const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
-  const glow = (x, y, r, color) => {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, color);
-    g.addColorStop(1, 'transparent');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
-  };
-  ctx.globalCompositeOperation = 'lighter';
-  glow(412, 103, 112, '#00cbf824');
-  glow(672, 67, 133, '#6f43fc31');
-  for (let i = 0; i < 620; i++) {
-    ctx.fillStyle = 'rgba(153,205,252,' + rand() * 0.36 + ')';
-    const r = rand() * 1.6;
-    ctx.fillRect(rand() * 860, rand() * 157, r, r);
-  }
-  const gradient = ctx.createLinearGradient(170, 0, 860, 0);
-  for (const [x, c] of [
-    [0, '#2bf7dc'],
-    [0.28, '#20e5d3'],
-    [0.51, '#359cfb'],
-    [0.76, '#9072ff'],
-    [1, '#c667f7'],
-  ])
-    gradient.addColorStop(x, c);
-  ctx.strokeStyle = ctx.fillStyle = gradient;
-  function wave(x, t) {
-    return (
-      101 +
-      Math.sin(x * 0.013 + 2 * t) * 19 -
-      Math.exp(-(((x - 393 - 88 * t) / 98) ** 2)) * (53 - 80 * t) +
-      Math.exp(-(((x - 540 + 65 * t) / 78) ** 2)) * (17 - 56 * t) -
-      Math.exp(-(((x - 676 - 95 * t) / 100) ** 2)) * (85 - 98 * t) +
-      12 * t
-    );
-  }
-  for (let i = 0; i <= 52; i++) {
-    const t = i / 52;
-    ctx.beginPath();
-    for (let x = 0; x <= 860; x += 2) ctx.lineTo(x, wave(x, t));
-    ctx.lineWidth = i === 0 ? 1.4 : 0.65;
-    ctx.globalAlpha = i === 0 ? 0.85 : 0.22 - 0.16 * t;
-    ctx.stroke();
-    ctx.globalAlpha = 0.72 - 0.35 * t;
-    const r = i % 6 === 0 ? 1.45 : 0.95;
-    for (let x = 0; x <= 860; x += 5) ctx.fillRect(x + (i % 5), wave(x + (i % 5), t), r, r);
-  }
-  for (let i = 0; i < 1300; i++) {
-    const x = rand() * 860;
-    ctx.globalAlpha = rand() * 0.78;
-    ctx.fillRect(x, wave(x, rand()) + (rand() - 0.5) * 56, 1.3, 1.3);
-  }
-  ctx.globalAlpha = 1;
-  for (const [x, t] of [
-    [297, 0],
-    [399, 0],
-    [467, 0.68],
-    [544, 0.23],
-    [627, 0.4],
-    [693, 0],
-    [785, 0.32],
-  ]) {
-    const y = wave(x, t);
-    glow(x, y, 24, x < 510 ? '#2fffee80' : '#8666ff9e');
-    glow(x, y, 6, '#acddff');
-    ctx.fillStyle = '#edffff';
-    ctx.beginPath();
-    ctx.arc(x, y, 2, 0, 2 * Math.PI);
-    ctx.fill();
-    if (t === 0) {
-      ctx.beginPath();
-      ctx.arc(x, y, 7, 0, 2 * Math.PI);
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
-    }
-  }
-}
-drawSignal($('wave'));
