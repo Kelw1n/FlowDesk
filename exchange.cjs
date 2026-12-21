@@ -44,7 +44,10 @@ function unpack(role, code) {
       throw Error();
     const bytes = Buffer.from(code.slice(4), 'base64url');
     if (bytes.toString('base64url') !== code.slice(4)) throw Error();
-    return check(JSON.parse(brotliDecompressSync(bytes, { maxOutputLength: 52000 }).toString()), role);
+    const { buffer, engine } = brotliDecompressSync(bytes, { maxOutputLength: 52000, info: true });
+    // Brotli can decode the first complete stream and silently ignore a suffix.
+    if (engine.bytesWritten !== bytes.length) throw Error();
+    return check(JSON.parse(buffer.toString()), role);
   } catch {
     throw Error('Код повреждён. Скопируй его целиком, начиная с ' + prefix);
   }

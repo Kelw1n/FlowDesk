@@ -52,6 +52,16 @@ test('manual invitation and response preserve each role and have a shared verifi
   assert.equal(unpack('answer', b).id, unpack('offer', a).id);
   assert.throws(() => unpack('offer', b));
   assert.throws(() => unpack('answer', b + 'x'));
+  for (const [kind, code] of [
+    ['offer', a],
+    ['answer', b],
+  ]) {
+    const bytes = Buffer.from(code.slice(4), 'base64url');
+    for (const extra of [Buffer.of(1), Buffer.from('suffix'), bytes]) {
+      const bad = code.slice(0, 4) + Buffer.concat([bytes, extra]).toString('base64url');
+      assert.throws(() => unpack(kind, bad));
+    }
+  }
   assert.throws(() => unpack('offer', 'FD2.' + 'X'.repeat(8001)));
   assert.match(number(a, b), /^[A-F0-9]{4} [A-F0-9]{4}$/);
 });
