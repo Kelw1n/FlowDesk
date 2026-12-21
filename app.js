@@ -158,9 +158,52 @@ function cancelAction(label, icon = 'close') {
   $('cancelLabel').textContent = label;
   $('stopSymbol').setAttribute('href', '#' + icon);
 }
+for (const [button, mode] of [
+  ['internetMode', 'id'],
+  ['localMode', 'localId'],
+]) {
+  $(button).onclick = () => {
+    if ($('network').value === mode) return;
+    $('network').value = mode;
+    $('network').onchange();
+  };
+}
+// Only the idle mascot reacts to local pointer movement.
+if (typeof window.matchMedia === 'function') {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const face = $('face');
+  let tick;
+  const resetFace = () => {
+    cancelAnimationFrame(tick);
+    tick = 0;
+    face.removeAttribute('transform');
+  };
+  document.addEventListener('pointermove', (e) => {
+    if (role || reduced.matches || tick || $('home').hidden) return;
+    tick = requestAnimationFrame(() => {
+      tick = 0;
+      const rect = $('machine').getBoundingClientRect();
+      const dx = e.clientX - rect.left - rect.width * 0.42,
+        dy = e.clientY - rect.top - rect.height * 0.36;
+      const distance = Math.max(150, Math.hypot(dx, dy));
+      face.setAttribute(
+        'transform',
+        'translate(' + ((dx / distance) * 7).toFixed(1) + ' ' + ((dy / distance) * 4).toFixed(1) + ')',
+      );
+    });
+  });
+  document.documentElement.addEventListener('pointerleave', resetFace);
+  reduced.addEventListener('change', resetFace);
+}
 function network(reset = false) {
   const v = $('network').value;
   const numeric = v === 'id' || v === 'localId';
+  $('internetMode').setAttribute('aria-pressed', String(v === 'id'));
+  $('localMode').setAttribute('aria-pressed', String(v === 'localId'));
+  $('advanced').classList.toggle('selected', !numeric);
+  $('routeName').textContent = numeric
+    ? 'Другие'
+    : $('network').selectedOptions[0].textContent.replace('Локальная сеть · FD1', 'Локально · FD1');
   $('createLabel').textContent = numeric ? 'Показать мой ID' : 'Создать приглашение';
   $('manualHint').hidden = v !== 'direct' && v !== 'id';
   $('manualHint').textContent =
@@ -224,7 +267,20 @@ for (const [field, button] of [
 ]) {
   $(field).setAttribute('aria-describedby', field + 'Error');
   $(field).oninput = () => {
-    if (field === 'invite') $(field).type = /^[0-9 -]+$/.test($(field).value) ? 'text' : 'password';
+    if (field === 'invite') {
+      const input = $(field),
+        raw = input.value,
+        digits = raw.replace(/[ -]/g, '');
+      const numeric = /^[0-9 -]+$/.test(raw);
+      const caret = input.selectionStart;
+      input.type = numeric ? 'text' : 'password';
+      if (numeric && digits.length <= 12) {
+        const before = raw.slice(0, caret).replace(/[ -]/g, '').length;
+        input.value = digits.replace(/(\d{3})(?=\d)/g, '$1 ');
+        const pos = before + Math.max(0, Math.floor((before - 1) / 3));
+        input.setSelectionRange(pos, pos);
+      }
+    }
     fieldError(field);
     if (field === 'invite' && !$('dismiss').hidden) notice();
   };

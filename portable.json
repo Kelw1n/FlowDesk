@@ -5,11 +5,13 @@
   "win": {
     "target": "portable",
     "executableName": "FlowDesk",
+    "icon": "assets/flowdesk.ico",
     "signAndEditExecutable": false
   },
   "portable": {
     "artifactName": "FlowDesk.exe",
     "unpackDirName": true,
+    "useZip": true,
     "requestExecutionLevel": "user"
   },
   "compression": "normal",

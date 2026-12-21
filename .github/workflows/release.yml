@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "assets/**"
       - package.json
       - package-lock.json
       - "**/*.cjs"
@@ -68,19 +69,33 @@ jobs:
         if: env.PUBLISHED != 'yes'
         shell: pwsh
         run: |
-          $launcher = Start-Process -FilePath (Resolve-Path .\dist\FlowDesk.exe) -PassThru
-          $deadline = (Get-Date).AddSeconds(65)
-          $window = $null
-          do {
-            Start-Sleep -Milliseconds 500
-            $window = Get-Process -Name FlowDesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FlowDesk" -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-          } until ($window -or $launcher.HasExited -or (Get-Date) -ge $deadline)
-          if (!$window) { throw 'FlowDesk window not found' }
-          Start-Sleep -Seconds 2
-          if ($window.HasExited -or !$window.Responding) { throw 'Window not responding' }
-          $null = $window.CloseMainWindow()
-          if (!$launcher.WaitForExit(20000)) { throw 'Portable launcher failed to exit' }
-          if ($launcher.ExitCode -ne 0) { throw "Exit code $($launcher.ExitCode)" }
+          function Measure-FlowDeskLaunch([string]$Path) {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $launcher = Start-Process -FilePath $Path -PassThru
+            $deadline = (Get-Date).AddSeconds(65)
+            $window = $null
+            do {
+              Start-Sleep -Milliseconds 80
+              $window = Get-Process -Name FlowDesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "FlowDesk" -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+            } until ($window -or $launcher.HasExited -or (Get-Date) -ge $deadline)
+            if (!$window) { throw 'FlowDesk window not found' }
+            Write-Host "Launch $(Split-Path $Path -Leaf) $($timer.ElapsedMilliseconds) ms"
+            Start-Sleep -Seconds 2
+            if ($window.HasExited -or !$window.Responding) { throw 'Window not responding' }
+            $null = $window.CloseMainWindow()
+            if (!$launcher.WaitForExit(20000)) { throw 'Portable launcher failed to exit' }
+            if ($launcher.ExitCode -ne 0) { throw "Exit code $($launcher.ExitCode)" }
+          }
+          $current = (Resolve-Path .\dist\FlowDesk.exe).Path
+          if ($env:TAG -eq 'v0.5.1') {
+            $previous = "$env:RUNNER_TEMP\FlowDesk-0.5.0.exe"
+            Invoke-WebRequest 'https://github.com/Kelw1n/FlowDesk/releases/download/v0.5.0/FlowDesk.exe' -OutFile $previous
+            if ((Get-FileHash $previous).Hash -ne 'c9b4d671a810f290bd41832b517c0e96c13a0c19bc305620e044f47c8ab58e8e') { throw 'Unexpected baseline hash' }
+            Measure-FlowDeskLaunch $previous
+            Measure-FlowDeskLaunch $current
+            Measure-FlowDeskLaunch $previous
+          }
+          Measure-FlowDeskLaunch $current
       - name: Publish signed update and portable executable
         if: env.PUBLISHED != 'yes'
         env:
@@ -94,4 +109,4 @@ jobs:
           git -C "$feed" add -- FlowDesk.asar update.json update.sigstore.json
           git -C "$feed" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Signed FlowDesk update $TAG"
           git -C "$feed" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/ota-$TAG"
-          gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "Windows x64. Скачай только FlowDesk.exe и запусти на обоих ПК. При переходе со старой ZIP-версии скачай EXE вручную. В этой версии доступны короткий ID и передача файлов."
+          gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "Windows x64. Скачай только FlowDesk.exe и запусти на обоих ПК. Новая иконка, быстрый выбор сети и группировка цифр ID. Чтобы получить новую упаковку и значок файла, замени старый EXE вручную."

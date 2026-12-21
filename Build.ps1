@@ -13,7 +13,11 @@ if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {thro
 Expand-Archive -LiteralPath $zip -DestinationPath $dest
 Remove-Item -LiteralPath (Join-Path $dest 'resources\default_app.asar')
 Rename-Item -LiteralPath (Join-Path $dest 'electron.exe') -NewName 'FlowDesk.exe'
-New-Item -ItemType Directory -Path $client | Out-Null
+node scripts/brand.cjs (Join-Path $dest 'FlowDesk.exe')
+if ($LASTEXITCODE) {throw 'Failed to set Windows application icon'}
+Get-ChildItem (Join-Path $dest 'locales') -Filter '*.pak' | Where-Object { $_.Name -notin @('en-US.pak','ru.pak') } | Remove-Item
+New-Item -ItemType Directory -Path (Join-Path $client 'assets') -Force | Out-Null
+Copy-Item 'assets/flowdesk.png' (Join-Path $client 'assets')
 Copy-Item -Path '*.cjs','app.js','quality.js','transfer.js','style.css','index.html','package.json','package-lock.json','test' -Destination $client -Recurse
 New-Item -ItemType Directory -Path (Join-Path $client 'server') | Out-Null
 Copy-Item -Path 'server/*.cjs' -Destination (Join-Path $client 'server')

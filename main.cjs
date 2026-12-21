@@ -52,7 +52,6 @@ ipcMain.on('downloadPage', (e) => {
 const os = require('node:os');
 const quick = require('./quick.cjs');
 const { Link, privateIP, address, token, roomId, parseInvite } = require('./signal.cjs');
-const { broker } = require('./server/broker.cjs');
 const exchange = require('./exchange.cjs');
 const { controller } = require('./input.cjs');
 let win,
@@ -438,7 +437,7 @@ async function start(o) {
         if (s.quick) s.secret = quick.localId(o.ip);
         s.url = 'ws://' + o.ip + ':49371';
         s.key = token();
-        const local = await broker({
+        const local = await require('./server/broker.cjs').broker({
           host: o.ip,
           port: 49371,
           admin: s.key,
@@ -683,8 +682,10 @@ ipcMain.on('live', (e, ok) => {
   }
 });
 app.whenReady().then(() => {
+  if (process.platform === 'win32') app.setAppUserModelId('io.github.kelw1n.flowdesk');
   require('electron').nativeTheme.themeSource = 'light';
   win = new BrowserWindow({
+    icon: path.join(__dirname, 'assets', 'flowdesk.png'),
     width: 1000,
     height: 684,
     minWidth: 850,

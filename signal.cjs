@@ -1,5 +1,4 @@
 'use strict';
-const WebSocket = require('./deps.cjs')('ws');
 const { EventEmitter } = require('node:events');
 const { createHash, hkdfSync, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const { isIPv4 } = require('node:net');
@@ -87,6 +86,7 @@ class Link extends EventEmitter {
   }
   connect() {
     if (this.closed) return;
+    const WebSocket = require('./deps.cjs')('ws');
     const ws = (this.ws = new WebSocket(this.url, {
       ...(this.local ? { agent: false, family: 4 } : {}),
       handshakeTimeout: this.quick && !this.local ? 12000 : 6500,
@@ -190,8 +190,7 @@ class Link extends EventEmitter {
     });
   }
   raw(body) {
-    if (this.ws?.readyState === WebSocket.OPEN)
-      this.ws.send(JSON.stringify({ t: 'packet', tag: this.tag, body }));
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'packet', tag: this.tag, body }));
   }
   send(data) {
     if (this.channel) this.raw(this.channel.seal(data));

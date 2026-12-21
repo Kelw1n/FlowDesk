@@ -121,12 +121,15 @@ function renderer(preferences = {}) {
           },
         },
         focus() {},
+        replaceChildren() {},
+        add() {},
         setAttribute() {},
       });
     }
     return elements.get(id);
   }
   const context = vm.createContext({
+    Option: class {},
     document: { getElementById: element, documentElement: element('html'), addEventListener() {} },
     window: { desk: { theme() {}, on() {}, init: () => new Promise(() => {}) } },
     localStorage: {
@@ -269,4 +272,24 @@ test('a pending or stale JPEG decode does not send an acknowledgement', async ()
   await run('paused=false;const fresh=showChunk(chunk); resolve();fresh');
   assert.equal(run('acks'), 1);
   assert.equal(run('painted'), 1);
+});
+test('quick tabs select the network and group IDs without exposing invitation tokens', () => {
+  const { element } = renderer();
+  element('localMode').onclick();
+  assert.equal(element('network').value, 'localId');
+  element('internetMode').onclick();
+  assert.equal(element('network').value, 'id');
+  const field = element('invite');
+  field.setSelectionRange = (start) => (field.selectionStart = start);
+  for (const raw of ['123456789', '123456789012']) {
+    field.value = raw;
+    field.selectionStart = raw.length;
+    field.oninput();
+    assert.equal(field.value, raw.match(/.../g).join(' '));
+    assert.equal(field.selectionStart, field.value.length);
+  }
+  field.value = 'FD2-example';
+  field.oninput();
+  assert.equal(field.type, 'password');
+  assert.equal(field.value, 'FD2-example');
 });

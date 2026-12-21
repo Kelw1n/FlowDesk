@@ -19,6 +19,7 @@ async function release() {
       'transfer.js',
       'quick.cjs',
       'index.html',
+      'assets/flowdesk.png',
       'style.css',
       'preload.cjs',
       'app.js',

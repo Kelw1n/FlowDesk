@@ -16,9 +16,11 @@
   <body>
     <svg width="0" height="0" class="icons" aria-hidden="true">
       <defs>
-        <symbol id="brand" viewBox="0 0 36 36">
-          <rect width="36" height="36" rx="8" fill="#2c54ef" stroke="none" />
-          <path d="M8 13h18l-5-5M28 23H10l5 5" stroke="#ffffff" stroke-width="3.1" />
+        <symbol id="lanIcon" viewBox="0 0 24 24">
+          <rect x="8" y="3" width="8" height="6" rx="1.5" />
+          <path d="M12 9v4M5 17v-4h14v4" />
+          <rect x="2" y="17" width="6" height="4" rx="1" />
+          <rect x="16" y="17" width="6" height="4" rx="1" />
         </symbol>
         <symbol id="monitor" viewBox="0 0 24 24">
           <rect x="2" y="3" width="20" height="14" rx="2.5" />
@@ -88,7 +90,7 @@
       <aside id="rail">
         <header>
           <div class="brand">
-            <svg aria-hidden="true"><use href="#brand" /></svg> FlowDesk
+            <img width="36" height="36" alt="" src="assets/flowdesk.png" /> FlowDesk
           </div>
           <button
             id="theme"
@@ -199,7 +201,10 @@
                 <rect x="16" y="15" width="92" height="60" rx="8" fill="url(#raster)" stroke="none" />
                 <path d="M21 34v-9q0-5 5-5h18" stroke="#fff" opacity=".3" stroke-width="2.5" />
                 <g stroke="#fff" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
-                  <path class="rest" d="M50 35v6m22-6v6M47 51v3h4v3h20v-3h4v-3" />
+                  <g class="rest" id="face">
+                    <path id="eyes" d="M50 35v6m22-6v6" />
+                    <path d="M47 51v3h4v3h20v-3h4v-3" />
+                  </g>
                   <path class="hold" d="M55 35v22m14-22v22" stroke-width="7" />
                   <path class="transmit" d="M44 40h32l-7-7m9 18H46l7 7" />
                   <path class="waiting" d="M49 45h1m11 0h1m11 0h1" />
@@ -250,7 +255,7 @@
                   type="password"
                   maxlength="8000"
                   autocomplete="off"
-                  placeholder="ID или приглашение"
+                  placeholder="Введи ID или приглашение"
                   aria-label="Приглашение с другого компьютера"
                 /><button
                   id="pasteInvite"
@@ -281,17 +286,22 @@
           </section>
           <section class="host" aria-labelledby="hostTitle">
             <h2 id="hostTitle">Доступ к этому ПК</h2>
-            <div class="method">
-              <label for="network">Подключение</label>
-              <div class="field">
-                <svg aria-hidden="true"><use href="#globe" /></svg
-                ><select id="network">
-                  <option value="id">Интернет · по ID</option>
-                  <option value="localId">Локальная сеть · по ID</option>
-                  <option value="direct">Интернет · по двум кодам</option>
+            <div class="routes" role="group" aria-label="Способ подключения">
+              <button id="internetMode" aria-pressed="true">
+                <svg aria-hidden="true"><use href="#globe" /></svg>Интернет
+              </button>
+              <button id="localMode" aria-pressed="false">
+                <svg aria-hidden="true"><use href="#lanIcon" /></svg>Локальная сеть
+              </button>
+              <div id="advanced" class="field">
+                <label for="network" id="routeName">Другие</label>
+                <select id="network" aria-label="Другие способы подключения">
+                  <option value="id" hidden>Интернет · по ID</option>
+                  <option value="localId" hidden>Локальная сеть · по ID</option>
+                  <option value="direct">По двум кодам</option>
                   <option value="lan">Локальная сеть · FD1</option>
-                  <option value="vpn">Интернет · Tailscale</option>
-                  <option value="cloud">Свой сервер WSS</option>
+                  <option value="vpn">Tailscale</option>
+                  <option value="cloud">Сервер WSS</option>
                 </select>
               </div>
             </div>
@@ -495,7 +505,8 @@
       </div>
       <div class="updateCard">
         <div class="brand">
-          <svg aria-hidden="true"><use href="#brand" /></svg> FlowDesk <small id="installed"></small>
+          <img width="36" height="36" alt="" src="assets/flowdesk.png" /> FlowDesk
+          <small id="installed"></small>
         </div>
         <div id="autoStatus">Автопроверка включена</div>
         <div id="lastCheck">При запуске и каждые 30 минут</div>

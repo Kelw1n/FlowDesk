@@ -1055,3 +1055,125 @@ dd {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
 }
+/* Quick routes */
+.routes {
+  display: grid;
+  grid-template-columns: 1fr 1.18fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: var(--rail);
+  border-radius: 10px;
+}
+.routes button,
+#advanced {
+  color: var(--dim);
+  background: none;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 550;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+.routes button:hover,
+#advanced:hover {
+  color: var(--ink);
+}
+.routes button[aria-pressed='true'],
+#advanced.selected {
+  color: var(--accent);
+  background: var(--page);
+  border-color: var(--border);
+  box-shadow: 0 1px 3px #1620470c;
+}
+#advanced:focus-within {
+  outline: 2px solid var(--focus);
+}
+#routeName {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+#routeName:after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+#network {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  padding: 0;
+  cursor: pointer;
+}
+#rail {
+  background: color-mix(in srgb, var(--rail) 78%, var(--page));
+}
+#device {
+  position: relative;
+  isolation: isolate;
+}
+#device:before {
+  content: '';
+  position: absolute;
+  inset: 0 0 28%;
+  z-index: -1;
+  background: radial-gradient(var(--dim) 0.8px, transparent 1px) center / 13px 13px;
+  opacity: 0.22;
+  mask-image: radial-gradient(ellipse at center, black 25%, transparent 73%);
+}
+#invite[type='text'] {
+  font-weight: 600;
+  letter-spacing: 0.085em;
+  font-size: 16px;
+}
+#invite::placeholder {
+  font-weight: 400;
+  letter-spacing: normal;
+  font-size: 14px;
+}
+@media (max-width: 920px) {
+  .routes button,
+  #advanced {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .routes button svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #eyes {
+    transform-origin: 61px 38px;
+    animation: blink 5.4s infinite;
+  }
+  @keyframes blink {
+    0%,
+    93%,
+    98%,
+    100% {
+      transform: scaleY(1);
+    }
+    95% {
+      transform: scaleY(0.12);
+    }
+  }
+  #machine .waiting {
+    animation: thinking 1.2s ease-in-out alternate infinite;
+  }
+  @keyframes thinking {
+    to {
+      opacity: 0.42;
+    }
+  }
+}

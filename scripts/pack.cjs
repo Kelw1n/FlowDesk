@@ -20,6 +20,7 @@ async function pack(source, output) {
   const list = listPackage(output).map((f) => f.replaceAll('\\', '/'));
   for (const file of [
     'boot.cjs',
+    'assets/flowdesk.png',
     'main.cjs',
     'files.cjs',
     'input.cjs',
