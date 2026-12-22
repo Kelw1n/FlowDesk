@@ -186,13 +186,18 @@ class Link extends EventEmitter {
             this.check = keys.check;
             secret = keys.secret;
             if (!this.local) {
-              const fallback = [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' },
-                { urls: 'stun:stun.cloudflare.com:3478' },
-                { urls: 'stun:stun.cloudflare.com:443' },
-              ];
-              this.ice = this.ice.length ? [...this.ice, ...fallback] : fallback;
+              const hasTurn = this.ice.some((entry) =>
+                [].concat(entry?.urls || []).some((u) => typeof u === 'string' && /^turns?:/i.test(u)),
+              );
+              if (!hasTurn) {
+                const fallback = [
+                  { urls: 'stun:stun.l.google.com:19302' },
+                  { urls: 'stun:stun1.l.google.com:19302' },
+                  { urls: 'stun:stun.cloudflare.com:3478' },
+                  { urls: 'stun:stun.cloudflare.com:443' },
+                ];
+                this.ice = this.ice.length ? [...this.ice, ...fallback] : fallback;
+              }
             }
           }
           this.channel = box(secret, this.role, ...nonces);

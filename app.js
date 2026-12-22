@@ -142,7 +142,9 @@ let frameExpected = 0,
   repairCount = 0,
   decodeTicket = 0,
   jpegWidth = 1280,
-  quickAcks = 0;
+  quickAcks = 0,
+  pendingMove = null,
+  moveFlushTimer = null;
 let inputEnabled = true,
   requestedProfile = 'normal',
   tuning = Promise.resolve();
@@ -1390,6 +1392,9 @@ function dispose(all = false) {
   $('fileTray').hidden = true;
   fileButtons();
   clearTimeout(repairTimer);
+  pendingMove = null;
+  if (typeof clearTimeout === 'function') clearTimeout(moveFlushTimer);
+  moveFlushTimer = null;
   if (paintCallback != null) video.cancelVideoFrameCallback(paintCallback);
   paintCallback = undefined;
   frameExpected = lastRepair = lastPresented = 0;
@@ -2110,6 +2115,45 @@ function channel(c) {
     } catch {}
   };
 }
+function preferHardwareCodec(p) {
+  if (typeof RTCRtpReceiver === 'undefined' || typeof RTCRtpReceiver.getCapabilities !== 'function')
+    return;
+  const transceiver = p
+    .getTransceivers?.()
+    .find((t) => t.sender?.track?.kind === 'video' || t.receiver?.track?.kind === 'video');
+  if (typeof transceiver?.setCodecPreferences !== 'function') return;
+  try {
+    const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs || [];
+    if (!codecs.length) return;
+    const h264 = codecs.filter((c) => /^video\/h264$/i.test(c.mimeType));
+    if (!h264.length) return;
+    const rest = codecs.filter((c) => !/^video\/h264$/i.test(c.mimeType));
+    transceiver.setCodecPreferences([...h264, ...rest]);
+  } catch {}
+}
+function triggerTurnRetry() {
+  if (
+    role !== 'view' ||
+    live ||
+    backup ||
+    recovering ||
+    manual ||
+    !hasTurnServers() ||
+    quickRetry >= 1
+  )
+    return false;
+  quickRetry++;
+  relayOnly = true;
+  if (pc) {
+    const old = pc;
+    pc = null;
+    old.close();
+  }
+  begin = Date.now();
+  msg('Переключаюсь на TURN-релей…');
+  request(true, true);
+  return true;
+}
 function peer(session, relay = relayOnly) {
   sid = session;
   begin = Date.now();
@@ -2117,7 +2161,7 @@ function peer(session, relay = relayOnly) {
     iceServers: ice,
     ...(relay && hasTurnServers() ? { iceTransportPolicy: 'relay' } : {}),
     bundlePolicy: 'max-bundle',
-    iceCandidatePoolSize: 2,
+    iceCandidatePoolSize: 4,
   }));
   // Some adapters produce ICE candidates before setLocalDescription resolves.
   const early = [];
@@ -2154,6 +2198,10 @@ function peer(session, relay = relayOnly) {
       try {
         e.receiver.jitterBufferTarget = 0;
       } catch {}
+    if ('playoutDelayHint' in e.receiver)
+      try {
+        e.receiver.playoutDelayHint = 0;
+      } catch {}
     const presented = () => {
       if (p !== pc) return;
       if (!paused && !video.paused) presentedFrame();
@@ -2165,7 +2213,9 @@ function peer(session, relay = relayOnly) {
   p.onconnectionstatechange = () => {
     if (pc !== p || p.connectionState !== 'failed' || manual) return;
     if (live) setLive(false);
-    else if (role === 'view' && !recovering && !backup && p.localDescription) enableBackup();
+    else if (role === 'view' && !recovering && !backup && p.localDescription) {
+      if (!triggerTurnRetry() && !signalOnly) enableBackup();
+    }
   };
   if (role === 'host') {
     channel(p.createDataChannel('control'));
@@ -2284,7 +2334,8 @@ async function tuneTrack(mode) {
   if (!track) return;
   const settings = track.getSettings?.();
   const portrait = !!(settings && settings.height > settings.width);
-  track.contentHint = mode === 'fast' ? 'motion' : 'detail';
+  const resolved = profile(mode);
+  track.contentHint = resolved === 'detail' ? 'detail' : 'motion';
   await track
     .applyConstraints({
       width: { max: portrait ? height : width },
@@ -2298,7 +2349,7 @@ async function tuneTrack(mode) {
   if (opts.encodings?.length) {
     opts.encodings[0].maxBitrate = rate;
     opts.encodings[0].maxFramerate = fps;
-    opts.degradationPreference = mode === 'fast' ? 'maintain-framerate' : 'balanced';
+    opts.degradationPreference = resolved === 'detail' ? 'balanced' : 'maintain-framerate';
     await sender.setParameters(opts).catch(() => {});
   }
 }
@@ -2438,11 +2489,11 @@ async function capture(mode, relay = false) {
     };
   }
   const track = local.getVideoTracks()[0];
-  track.contentHint = 'detail';
+  track.contentHint = profile(mode) === 'detail' ? 'detail' : 'motion';
   for (const t of local.getTracks()) t.enabled = !paused;
   const p = peer(id(), relayOnly);
   for (const t of local.getTracks()) p.addTrack(t, local);
-  await tune(mode);
+  preferHardwareCodec(p);
   if (p !== pc) return;
   const offer = await p.createOffer();
   if (p !== pc) return;
@@ -2567,7 +2618,7 @@ function enableBackup() {
       canvas.height = h;
     }
     ctx.drawImage(video, 0, 0, w, h);
-    let data = canvas.toDataURL('image/jpeg', 0.65).split(',')[1];
+    let data = canvas.toDataURL('image/jpeg', 0.55).split(',')[1];
     if (data.length > 120000) data = canvas.toDataURL('image/jpeg', 0.32).split(',')[1];
     // Keep an entire encrypted frame below the broker's 256 KiB queue limit.
     while (data.length > 120000 && canvas.width > 320) {
@@ -2587,7 +2638,7 @@ function enableBackup() {
       });
     ack = false;
     frameTime = Date.now();
-  }, 84);
+  }, 50);
   if (live) {
     api.release();
     privacy(paused);
@@ -2740,23 +2791,30 @@ setInterval(() => {
       if (now - requestTime > 5000) request(true);
       return;
     }
+    if (
+      !backup &&
+      hasTurnServers() &&
+      quickRetry < 1 &&
+      (now - begin > 4500 || pc?.connectionState === 'failed')
+    ) {
+      triggerTurnRetry();
+      return;
+    }
     if (signalOnly) {
       const turnAvailable = hasTurnServers();
-      const retryAfter = turnAvailable ? 10000 : 14000;
-      if ((now - begin > retryAfter || pc?.connectionState === 'failed') && quickRetry < 1) {
+      if (!turnAvailable && quickRetry < 1 && (now - begin > 12000 || pc?.connectionState === 'failed')) {
         quickRetry++;
-        relayOnly = turnAvailable;
         if (pc) {
           const old = pc;
           pc = null;
           old.close();
         }
         begin = now;
-        msg(relayOnly ? 'Переключаюсь на TURN-релей…' : 'Пробую другой маршрут…');
+        msg('Пробую другой маршрут…');
         request(true, true);
         return;
       }
-      if (now - begin > 22000 || pc?.connectionState === 'failed') {
+      if (now - begin > 16000 || pc?.connectionState === 'failed') {
         const sdp = pc?.localDescription?.sdp || '';
         const hasPublic = /a=candidate:.* typ (?:srflx|prflx|relay)(?: |$)/m.test(sdp);
         api.stop();
@@ -2770,7 +2828,7 @@ setInterval(() => {
       }
       return;
     }
-    if (!backup && now - begin > 8500) enableBackup();
+    if (!backup && now - begin > (quickRetry > 0 ? 7500 : 6500)) enableBackup();
     else if (backup && now - begin > 6500 && now - requestTime > 6500) request(true);
   }
 }, 1000);
@@ -2815,12 +2873,34 @@ function position(e, clamp = false) {
 }
 let lastMove = 0;
 const ignoredPointers = new Set();
+function flushPendingMove() {
+  if (typeof clearTimeout === 'function') clearTimeout(moveFlushTimer);
+  moveFlushTimer = null;
+  if (!pendingMove || !maySendInput()) {
+    pendingMove = null;
+    return;
+  }
+  const point = pendingMove;
+  pendingMove = null;
+  lastMove = performance.now();
+  send({ t: 'move', ...point });
+}
 stage.onpointermove = (e) => {
-  if (!maySendInput() || performance.now() - lastMove < (backup ? 22 : 5)) return;
+  if (!maySendInput()) return;
   const point = position(e, !!e.buttons);
-  if (point) {
+  if (!point) return;
+  const gap = backup ? 14 : 4;
+  if (performance.now() - lastMove >= gap) {
+    if (typeof clearTimeout === 'function') clearTimeout(moveFlushTimer);
+    moveFlushTimer = null;
+    pendingMove = null;
     lastMove = performance.now();
     send({ t: 'move', ...point });
+  } else {
+    pendingMove = point;
+    if (!moveFlushTimer && typeof setTimeout === 'function') {
+      moveFlushTimer = setTimeout(flushPendingMove, gap);
+    }
   }
 };
 stage.onpointerdown = stage.onpointerup = (e) => {
@@ -2859,6 +2939,9 @@ stage.onpointerdown = stage.onpointerup = (e) => {
     lastMove = performance.now();
     stage.setPointerCapture(e.pointerId);
   }
+  if (typeof clearTimeout === 'function') clearTimeout(moveFlushTimer);
+  moveFlushTimer = null;
+  pendingMove = null;
   send({ t: 'button', down, i: e.button, ...point });
 };
 stage.oncontextmenu = (e) => e.preventDefault();

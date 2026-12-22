@@ -390,3 +390,36 @@ test('hasTurnServers detects TURN entries and request forwards relay retry flag'
   assert.equal(run('globalThis.sentSignals[0].relay'), true);
   assert.equal(run('globalThis.sentSignals[0].restart'), true);
 });
+test('triggerTurnRetry fires when signalOnly is false and tuneTrack prefers motion for auto/normal', async () => {
+  const { run } = renderer();
+  run(`
+    globalThis.retries = [];
+    role = 'view';
+    live = false;
+    backup = false;
+    recovering = false;
+    manual = false;
+    signalOnly = false;
+    quickRetry = 0;
+    ice = [{ urls: ['turn:kelw1n-desk.duckdns.org:3478?transport=tcp'], username: 'u', credential: 'p' }];
+    api.signal = (m) => globalThis.retries.push(m);
+  `);
+  assert.equal(run('triggerTurnRetry()'), true);
+  assert.equal(run('relayOnly'), true);
+  assert.equal(run('quickRetry'), 1);
+  assert.equal(run('globalThis.retries[0].t'), 'request');
+  assert.equal(run('globalThis.retries[0].relay'), true);
+  assert.equal(run('globalThis.retries[0].restart'), true);
+  assert.equal(run('triggerTurnRetry()'), false);
+  await run(`
+    globalThis.trackMock = { contentHint: '', applyConstraints: async () => {} };
+    local = { getVideoTracks: () => [globalThis.trackMock] };
+    pc = { getSenders: () => [{ track: globalThis.trackMock, getParameters: () => ({ encodings: [{}] }), setParameters: async () => {} }] };
+    tuneTrack('auto');
+  `);
+  assert.equal(run('globalThis.trackMock.contentHint'), 'motion');
+  await run("tuneTrack('normal')");
+  assert.equal(run('globalThis.trackMock.contentHint'), 'motion');
+  await run("tuneTrack('detail')");
+  assert.equal(run('globalThis.trackMock.contentHint'), 'detail');
+});
