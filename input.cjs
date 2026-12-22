@@ -37,6 +37,8 @@ for (const [k, v] of Object.entries({
   MetaLeft: 91,
   MetaRight: 92,
   ContextMenu: 93,
+  PrintScreen: 55,
+  Pause: 69,
 }))
   keys.set(k, 256 + v);
 function nativeSend() {
@@ -48,10 +50,11 @@ function nativeSend() {
   const writer = (b) => {
     const flags = b.readUInt32LE(20);
     const moveMask = flags & 0xc001;
-    if (b.readUInt32LE(0) === 0 && (flags & 0x8001) === 0x8001 && (flags & 0x007e) !== 0) {
+    if (b.readUInt32LE(0) === 0 && (flags & 0x8001) === 0x8001 && (flags & 0x01fe) !== 0) {
       const pair = Buffer.alloc(80);
       b.copy(pair, 8, 8, 16);
       pair.writeUInt32LE(moveMask, 20);
+      b.copy(pair, 56, 16, 20);
       pair.writeUInt32LE(flags & ~0xc001, 60);
       return send(2, pair, 40) === 2;
     }
@@ -173,7 +176,10 @@ function controller(write = nativeSend()) {
   }
   function release() {
     for (const k of held) key(k, false);
-    for (const i of buttons) mouse(mouseFlags[i] << 1);
+    for (const i of buttons) {
+      if (i < 3) mouse(mouseFlags[i] << 1);
+      else mouse(0x0100, undefined, undefined, i === 3 ? 1 : 2);
+    }
     buttons.clear();
     held.clear();
   }
@@ -184,14 +190,20 @@ function controller(write = nativeSend()) {
     const { x, y, i, down } = m;
     if (![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) return;
     if (m.t === 'move') mouse(0, x, y);
-    if (m.t === 'wheel' && [120, -120].includes(m.delta)) mouse(2048, x, y, m.delta);
+    if (m.t === 'wheel') {
+      if ([120, -120].includes(m.delta)) mouse(0x0800, x, y, m.delta);
+      if ([120, -120].includes(m.deltaX)) mouse(0x1000, x, y, m.deltaX);
+    }
     if (
       m.t === 'button' &&
-      [0, 1, 2].includes(i) &&
+      [0, 1, 2, 3, 4].includes(i) &&
       typeof down === 'boolean' &&
       (down || buttons.has(i))
     ) {
-      const ok = mouse(mouseFlags[i] << (down ? 0 : 1), x, y);
+      const ok =
+        i < 3
+          ? mouse(mouseFlags[i] << (down ? 0 : 1), x, y)
+          : mouse(down ? 0x0080 : 0x0100, x, y, i === 3 ? 1 : 2);
       if (down) {
         if (ok) buttons.add(i);
       } else {

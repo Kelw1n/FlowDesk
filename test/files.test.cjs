@@ -106,3 +106,31 @@ test('declining an offer prevents any file bytes being read', async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(ops, ['pick', 'accept', 'cancel', 'cancel']);
 });
+test('transfer sends flow-control ACKs even when chunk sizes are not multiples of 256 KiB', async () => {
+  const sentControl = [];
+  const rx = fileTransfer({
+    active: () => true,
+    show() {},
+    api: {
+      async file(op, _id, payload) {
+        if (op === 'accept') return { name: payload.name, size: payload.size };
+        return true;
+      },
+    },
+  });
+  const ch = {
+    readyState: 'open',
+    send(data) {
+      if (typeof data === 'string') sentControl.push(JSON.parse(data));
+    },
+  };
+  rx.bind(ch, () => {});
+  const id = 'a'.repeat(32);
+  ch.onmessage({ data: JSON.stringify({ t: 'offer', id, name: 'odd.bin', size: 300000 }) });
+  await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 20; i++) {
+    ch.onmessage({ data: new ArrayBuffer(14000) });
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(sentControl.some((m) => m.t === 'ack' && m.done >= 262144));
+});

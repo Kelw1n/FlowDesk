@@ -129,6 +129,19 @@
             d="m12 3 1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6-5.6-1.9 5.6-1.9L12 3ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"
           />
         </symbol>
+        <symbol id="chatIcon" viewBox="0 0 24 24">
+          <path d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V7a2 2 0 0 1 2-2Z" />
+        </symbol>
+        <symbol id="cameraIcon" viewBox="0 0 24 24">
+          <path d="M4 8h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z" />
+          <circle cx="12" cy="14" r="3.5" />
+        </symbol>
+        <symbol id="scaleIcon" viewBox="0 0 24 24">
+          <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9Z" />
+        </symbol>
+        <symbol id="sendIcon" viewBox="0 0 24 24">
+          <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />
+        </symbol>
       </defs>
     </svg>
     <div id="home">
@@ -493,8 +506,24 @@
                 <svg><use id="pauseSymbol" href="#pauseIcon" /></svg><span id="pauseLabel"></span>
               </button>
               <small id="pauseHint"></small>
+              <div class="livePerms">
+                <label class="switch"
+                  ><input type="checkbox" role="switch" id="liveControl" />Управление мышью и
+                  клавиатурой</label
+                >
+                <label class="switch"
+                  ><input type="checkbox" role="switch" id="liveClipboard" />Синхронизация буфера
+                  обмена</label
+                >
+              </div>
               <select id="liveDisplay" hidden aria-label="Выбор монитора"></select>
-              <button id="hostFile" class="secondary" hidden>Отправить файл</button>
+              <div class="ownerBtns">
+                <button id="hostFile" class="secondary" hidden>Отправить файл</button>
+                <button id="hostChat" class="secondary" hidden type="button">
+                  <svg aria-hidden="true"><use href="#chatIcon" /></svg> Чат
+                  <span id="hostChatBadge" class="badge" hidden>0</span>
+                </button>
+              </div>
             </div>
             <button class="primary" id="copy" hidden>
               <svg><use id="copySymbol" href="#copyIcon" /></svg><span id="copyLabel"></span>
@@ -533,6 +562,7 @@
       </div>
     </div>
     <div id="viewer" hidden>
+      <div id="fsHandle" hidden aria-hidden="true"></div>
       <nav>
         <span class="status" id="access"></span
         ><button
@@ -579,6 +609,30 @@
           aria-label="Выключить звук"
         >
           <svg aria-hidden="true"><use id="audioSymbol" href="#volOn" /></svg></button
+        ><button
+          id="scaleBtn"
+          aria-pressed="false"
+          title="Переключить масштаб: по окну / 1:1"
+          aria-label="Переключить масштаб"
+        >
+          <svg aria-hidden="true"><use href="#scaleIcon" /></svg
+          ><span id="scaleLabel">По окну</span></button
+        ><button
+          id="shotBtn"
+          title="Скриншот экрана в «Изображения\FlowDesk»"
+          aria-label="Скриншот экрана"
+        >
+          <svg aria-hidden="true"><use href="#cameraIcon" /></svg></button
+        ><button
+          id="chatBtn"
+          hidden
+          aria-controls="chatPanel"
+          aria-expanded="false"
+          title="Чат сеанса"
+          aria-label="Чат сеанса"
+        >
+          <svg aria-hidden="true"><use href="#chatIcon" /></svg
+          ><span id="chatBadge" class="badge" hidden>0</span></button
         ><select id="profile" aria-label="Качество"></select
         ><button id="viewFile" title="Отправить файл" aria-label="Отправить файл" hidden>
           <svg viewBox="0 0 24 24">
@@ -625,6 +679,10 @@
         <button id="comboAltTab" type="button"><b>Alt + Tab</b><span>Переключить окно</span></button>
         <button id="comboTaskMgr" type="button"><b>Ctrl + Shift + Esc</b><span>Диспетчер задач</span></button>
         <button id="comboWin" type="button"><b>Win</b><span>Меню «Пуск»</span></button>
+        <button id="comboAltF4" type="button"><b>Alt + F4</b><span>Закрыть окно</span></button>
+        <button id="comboWinE" type="button"><b>Win + E</b><span>Проводник</span></button>
+        <button id="comboWinL" type="button"><b>Win + L</b><span>Заблокировать ПК</span></button>
+        <button id="comboPrtSc" type="button"><b>PrintScreen</b><span>Снимок экрана ПК</span></button>
       </div>
       <div id="stage" aria-label="Удалённый экран" tabindex="0">
         <div id="curtain" hidden>
@@ -648,6 +706,35 @@
       </div>
       <progress id="fileProgress" max="1" value="0"></progress>
       <small id="fileStatus"></small>
+    </div>
+    <section id="chatPanel" aria-labelledby="chatTitle" hidden>
+      <div class="row chatHead">
+        <strong id="chatTitle">Чат сеанса</strong>
+        <button id="chatClose" class="icon" type="button" aria-label="Закрыть чат">
+          <svg aria-hidden="true"><use href="#close" /></svg>
+        </button>
+      </div>
+      <div id="chatMessages" role="log" aria-live="polite"></div>
+      <p id="chatEmpty">
+        Сообщения передаются в зашифрованном канале и не сохраняются после выхода.
+      </p>
+      <form id="chatForm">
+        <input
+          id="chatInput"
+          type="text"
+          maxlength="1000"
+          autocomplete="off"
+          placeholder="Написать сообщение…"
+          aria-label="Сообщение в чат"
+        />
+        <button id="chatSend" class="primary icon" type="submit" aria-label="Отправить">
+          <svg aria-hidden="true"><use href="#sendIcon" /></svg>
+        </button>
+      </form>
+    </section>
+    <div id="toast" role="status" hidden>
+      <span id="toastText"></span>
+      <button id="toastAction" class="link" type="button" hidden>Открыть</button>
     </div>
     <dialog id="devicesDialog" aria-labelledby="devicesTitle">
       <div class="row">
@@ -700,6 +787,14 @@
           <button id="addContact" class="primary" type="button">Добавить</button>
         </div>
         <div id="contactFormError" class="error" role="alert"></div>
+        <input
+          id="contactSearch"
+          type="text"
+          autocomplete="off"
+          placeholder="Поиск по имени или ID…"
+          aria-label="Поиск сохранённых устройств"
+          hidden
+        />
         <div id="contactsList" class="devList"></div>
         <p id="contactsEmpty" class="devHint">
           После успешного подключения по ID устройство автоматически появится здесь.
@@ -712,6 +807,19 @@
           При подключении по ID можно нажать «Запомнить и разрешить» — тогда это устройство сможет
           подключаться по твоему постоянному ID без повторного вопроса.
         </p>
+      </section>
+      <section class="devSection">
+        <h3>Параметры приложения</h3>
+        <div class="appPrefs">
+          <label class="switch"
+            ><input type="checkbox" role="switch" id="minimizeTrayToggle" checked />Сворачивать в
+            системный трей</label
+          >
+          <label id="autostartRow" class="switch" hidden
+            ><input type="checkbox" role="switch" id="autostartToggle" />Запускать вместе с Windows
+            (в трее)</label
+          >
+        </div>
       </section>
     </dialog>
     <dialog id="renameDialog" aria-labelledby="renameTitle">
@@ -780,8 +888,9 @@
         </button>
       </div>
       <p>
-        На первом ПК нажми «Показать мой ID». На втором введи цифры в поле «Другой компьютер» и нажми
-        «Подключиться».
+        Постоянный 9-значный ID всегда показан слева и готов к приёму подключений. На другом ПК
+        введи эти цифры в поле «Другой компьютер» и нажми «Подключиться». Для локальной сети без
+        интернета перейди на вкладку «Локальная сеть» и покажи 12-значный ID.
       </p>
       <details open>
         <summary>Постоянный ID и устройства</summary>
@@ -855,10 +964,13 @@
         <p>
           Если владелец разрешил управление, кнопка с указателем отключает или включает передачу твоей
           мыши и клавиатуры. Кнопка с клавиатурой отправляет системные сочетания (Win+D, Alt+Tab,
-          Ctrl+Shift+Esc и др.), кнопка со скрепкой управляет синхронизацией буфера обмена, а значок
-          динамика включает или выключает звук. При нескольких мониторах можно переключать экран
-          прямо в верхней панели. Окно можно свернуть в системный трей; для управления окнами,
-          открытыми от администратора, используй кнопку «От администратора» слева.
+          Ctrl+Shift+Esc, Alt+F4, Win+E, Win+L, PrintScreen и др.), значок буфера обмена управляет
+          синхронизацией текста, динамик — звуком, скрепка — передачей файлов, камера сохраняет
+          скриншот в «Изображения\FlowDesk», а облачко открывает зашифрованный чат. Масштаб можно
+          переключать между «По окну» и «1:1». Владелец может менять права на управление и буфер
+          обмена прямо во время сеанса. В полном экране (F11) верхняя панель скрывается и появляется
+          при наведении к верхнему краю, а Escape передаётся на удалённый ПК (если не открыто меню).
+          Окно можно свернуть в системный трей и включить автозапуск Windows в разделе «Устройства».
         </p>
       </details>
     </dialog>

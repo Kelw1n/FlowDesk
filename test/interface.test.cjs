@@ -159,6 +159,12 @@ function renderer(preferences = {}) {
         tray() {},
         trayMode() {},
         hostPrefs() {},
+        paused() {},
+        setPermissions: async () => null,
+        saveScreenshot: async () => ({ ok: false }),
+        revealScreenshot() {},
+        setAutostart: async () => ({ supported: false, enabled: false }),
+        notifyChat() {},
         relaunchAdmin: async () => ({ ok: false }),
         setDisplay: async () => null,
         setClipboard() {},
@@ -340,4 +346,34 @@ test('quick tabs select the network and group IDs without exposing invitation to
   field.oninput();
   assert.equal(field.type, 'password');
   assert.equal(field.value, 'FD2-example');
+});
+test('chat panel blocks remote input while open and sends encrypted chat messages', () => {
+  const { element, sent, run } = renderer();
+  run('control=true;renderInput()');
+  assert.equal(run('maySendInput()'), true);
+  element('chatBtn').onclick();
+  assert.equal(element('chatPanel').hidden, false);
+  assert.equal(run('maySendInput()'), false);
+  element('chatInput').value = 'Привет!';
+  element('chatForm').onsubmit({ preventDefault() {} });
+  assert.deepEqual(sent, ['release', 'chat']);
+  assert.equal(element('chatInput').value, '');
+  element('chatClose').onclick();
+  assert.equal(element('chatPanel').hidden, true);
+  assert.equal(run('maySendInput()'), true);
+});
+test('viewer applies live host permission changes and toggles 1:1 scale mode', () => {
+  const { element, sent, run } = renderer();
+  run('control=true;renderInput()');
+  assert.equal(element('localControl').hidden, false);
+  run("received({ t: 'permissions', control: false, clipboard: false })");
+  assert.equal(run('control'), false);
+  assert.equal(element('localControl').hidden, true);
+  assert.deepEqual(sent, ['release']);
+  element('scaleBtn').onclick();
+  assert.equal(run('actualScale'), true);
+  assert.equal(element('scaleLabel').textContent, '1:1');
+  element('scaleBtn').onclick();
+  assert.equal(run('actualScale'), false);
+  assert.equal(element('scaleLabel').textContent, 'По окну');
 });

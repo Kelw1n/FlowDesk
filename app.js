@@ -89,7 +89,18 @@ $('theme').onclick = () => {
 };
 applyTheme(preference('theme') !== 'light');
 $('toTray').onclick = () => api.tray?.();
-api.trayMode?.(preference('minimizeToTray') !== 'false');
+const savedTrayMode = preference('minimizeToTray') !== 'false';
+$('minimizeTrayToggle').checked = savedTrayMode;
+api.trayMode?.(savedTrayMode);
+$('minimizeTrayToggle').onchange = () => {
+  const enabled = $('minimizeTrayToggle').checked;
+  preference('minimizeToTray', String(enabled));
+  api.trayMode?.(enabled);
+};
+$('autostartToggle').onchange = async () => {
+  const res = await api.setAutostart?.($('autostartToggle').checked);
+  if (res) $('autostartToggle').checked = !!res.enabled;
+};
 const savedQuality = preference('quality');
 if (Object.hasOwn(modes, savedQuality)) $('quality').value = savedQuality;
 $('acceptIncoming').checked = preference('acceptIncoming') !== 'false';
@@ -153,6 +164,13 @@ let quickMode = false,
   selectedCardId = '',
   latestUpdateVersion = '',
   dismissedUpdateVersion = '',
+  actualScale = false,
+  chatHistory = [],
+  chatUnread = 0,
+  lastAttemptedNumericId = '',
+  toastTimer,
+  toastActionFn = null,
+  fsHideTimer,
   copyIdTimer;
 let manual = false,
   paused = false,
@@ -219,7 +237,170 @@ function fileButtons() {
   for (const key of ['hostFile', 'viewFile']) {
     $(key).hidden = !files?.ready() || role !== (key === 'hostFile' ? 'host' : 'view');
   }
+  chatButtons();
 }
+function chatButtons() {
+  const show = live && !!role;
+  $('hostChat').hidden = !show || role !== 'host';
+  $('chatBtn').hidden = !show || role !== 'view';
+  updateChatBadges();
+}
+function updateChatBadges() {
+  const label = chatUnread > 99 ? '99+' : String(chatUnread);
+  for (const badgeId of ['chatBadge', 'hostChatBadge']) {
+    $(badgeId).hidden = !chatUnread;
+    $(badgeId).textContent = label;
+  }
+}
+function showToast(text, actionLabel = '', onAction = null) {
+  clearTimeout(toastTimer);
+  $('toastText').textContent = text;
+  toastActionFn = typeof onAction === 'function' ? onAction : null;
+  $('toastAction').hidden = !toastActionFn || !actionLabel;
+  if (actionLabel) $('toastAction').textContent = actionLabel;
+  $('toast').hidden = false;
+  if (typeof setTimeout === 'function') {
+    toastTimer = setTimeout(() => {
+      $('toast').hidden = true;
+      toastActionFn = null;
+    }, 4500);
+  }
+}
+$('toastAction').onclick = () => {
+  const fn = toastActionFn;
+  toastActionFn = null;
+  clearTimeout(toastTimer);
+  $('toast').hidden = true;
+  if (fn) fn();
+};
+function renderChat() {
+  if (typeof document.createElement !== 'function') return;
+  $('chatEmpty').hidden = !!chatHistory.length;
+  $('chatMessages').replaceChildren(
+    ...chatHistory.map((item) => {
+      const bubble = makeEl('div', 'chatMsg' + (item.mine ? ' mine' : ''), item.text);
+      bubble.appendChild(makeEl('small', '', item.time));
+      return bubble;
+    }),
+  );
+  $('chatMessages').scrollTop = $('chatMessages').scrollHeight || 0;
+}
+function toggleChat(open) {
+  if (open && role === 'view') {
+    if (!$('metrics').hidden) toggleStats(false);
+    if (!$('keysMenu').hidden) toggleKeys(false);
+    if (live && control) send({ t: 'release' });
+  }
+  $('chatPanel').hidden = !open;
+  $('chatBtn').setAttribute('aria-expanded', String(open));
+  if (open) {
+    chatUnread = 0;
+    updateChatBadges();
+    renderChat();
+    $('chatInput').focus();
+  } else if (role === 'view' && !$('viewer').hidden) {
+    stage.focus();
+  }
+}
+function appendChat(mine, text) {
+  const clean = String(text || '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, 1000);
+  if (!clean) return;
+  const now = new Date();
+  const time =
+    String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  chatHistory.push({ mine: !!mine, text: clean, time });
+  if (chatHistory.length > 200) chatHistory.shift();
+  renderChat();
+  if (!mine && $('chatPanel').hidden) {
+    chatUnread++;
+    updateChatBadges();
+    api.notifyChat?.(clean);
+  }
+}
+$('chatBtn').onclick = $('hostChat').onclick = () => {
+  if (live && role) toggleChat($('chatPanel').hidden);
+};
+$('chatClose').onclick = () => toggleChat(false);
+$('chatForm').onsubmit = (e) => {
+  e.preventDefault?.();
+  if (!live || !role) return;
+  const text = $('chatInput').value.trim().slice(0, 1000);
+  if (!text) return;
+  $('chatInput').value = '';
+  send({ t: 'chat', text });
+  appendChat(true, text);
+};
+function setScale(actual) {
+  actualScale = !!actual;
+  stage.classList.toggle('actual', actualScale);
+  $('scaleBtn').setAttribute('aria-pressed', String(actualScale));
+  $('scaleLabel').textContent = actualScale ? '1:1' : 'По окну';
+  $('scaleBtn').title = actualScale
+    ? 'Вписать удалённый экран в окно'
+    : 'Показать в реальном масштабе 1:1';
+}
+$('scaleBtn').onclick = () => {
+  setScale(!actualScale);
+  stage.focus();
+};
+$('shotBtn').onclick = async () => {
+  if (role !== 'view' || !live || paused) return;
+  const source = backup ? frame : video;
+  const w = backup ? source.naturalWidth : source.videoWidth;
+  const h = backup ? source.naturalHeight : source.videoHeight;
+  if (!w || !h) return showToast('Нет кадра для скриншота.');
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(source, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/png');
+    const res = await api.saveScreenshot?.(dataUrl);
+    if (res?.ok) {
+      showToast('Скриншот сохранён · ' + res.name, 'Открыть', () => api.revealScreenshot?.());
+    } else {
+      showToast(res?.error || 'Не удалось сохранить скриншот.');
+    }
+  } catch {
+    showToast('Не удалось сохранить скриншот.');
+  }
+  stage.focus();
+};
+function setFsNavHidden(hidden) {
+  const nav = $('viewer').querySelector?.('nav');
+  if (nav) nav.classList.toggle('navHidden', !!hidden);
+}
+function scheduleFsHide(delay = 2200) {
+  clearTimeout(fsHideTimer);
+  if (
+    !fullscreen ||
+    !$('metrics').hidden ||
+    !$('keysMenu').hidden ||
+    !$('chatPanel').hidden ||
+    typeof setTimeout !== 'function'
+  ) {
+    setFsNavHidden(false);
+    return;
+  }
+  fsHideTimer = setTimeout(() => {
+    if (fullscreen && $('metrics').hidden && $('keysMenu').hidden && $('chatPanel').hidden) {
+      setFsNavHidden(true);
+    }
+  }, delay);
+}
+$('viewer').onpointermove = (e) => {
+  if (!fullscreen) return;
+  if (e.clientY <= 8) {
+    setFsNavHidden(false);
+    clearTimeout(fsHideTimer);
+  } else if (e.clientY > 58) {
+    scheduleFsHide(1800);
+  }
+};
 $('hostFile').onclick = $('viewFile').onclick = () => {
   if (role === 'view') toggleStats(false);
   void files?.send();
@@ -327,6 +508,28 @@ function network(reset = false) {
   $('host').disabled = !['cloud', 'direct', 'id'].includes(v) && !list.length;
 }
 const formatId = (raw) => String(raw || '').replace(/(\d{3})(?=\d)/g, '$1 ');
+function formatLastUsed(ts) {
+  if (!ts) return '2× клик — подключиться';
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return '2× клик — подключиться';
+  const now = new Date();
+  const time =
+    String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+  const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((dayStart(now) - dayStart(dt)) / 86400000);
+  if (diffDays === 0) return 'Сегодня, ' + time;
+  if (diffDays === 1) return 'Вчера, ' + time;
+  return dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+async function copyContactId(contactId) {
+  const text = formatId(contactId);
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('ID ' + text + ' скопирован');
+  } catch {
+    showToast('Не удалось скопировать ID');
+  }
+}
 function makeEl(tag, className, text) {
   const el = document.createElement(tag);
   if (className) el.className = className;
@@ -388,6 +591,16 @@ function renderDevice(info = deviceInfo) {
   $('savedEmpty').hidden = !!contacts.length;
   $('recentHint').hidden = !contacts.length;
   $('contactsEmpty').hidden = !!contacts.length;
+  $('contactSearch').hidden = contacts.length < 3;
+  const query = String($('contactSearch').value || '').trim().toLowerCase();
+  const queryDigits = query.replace(/[ -]/g, '');
+  const filteredContacts = query
+    ? contacts.filter(
+        (c) =>
+          c.name.toLowerCase().includes(query) ||
+          (queryDigits && c.id.includes(queryDigits)),
+      )
+    : contacts;
   const selectCard = (id) => {
     selectedCardId = id;
     for (const node of $('savedList').children || []) {
@@ -452,12 +665,20 @@ function renderDevice(info = deviceInfo) {
         const res = await api.contactDelete?.(c.id);
         if (res?.device) renderDevice(res.device);
       });
-      actions.append(fav, edit, del);
+      const copyBtn = makeEl('button', 'icon');
+      copyBtn.type = 'button';
+      copyBtn.title = 'Скопировать ID';
+      copyBtn.setAttribute('aria-label', copyBtn.title);
+      const cpIcon = makeIcon('copyIcon');
+      if (cpIcon) copyBtn.appendChild(cpIcon);
+      copyBtn.ondblclick = (e) => e.stopPropagation();
+      copyBtn.onclick = stopBoth(() => void copyContactId(c.id));
+      actions.append(copyBtn, fav, edit, del);
       top.append(badge, actions);
       const meta = makeEl('div', 'deviceMeta');
       meta.appendChild(makeEl('div', 'pcName', c.name));
       meta.appendChild(makeEl('div', 'pcId', formatId(c.id)));
-      card.append(top, meta, makeEl('div', 'pcFoot', '2× клик — подключиться'));
+      card.append(top, meta, makeEl('div', 'pcFoot', formatLastUsed(c.lastUsed)));
       card.onclick = () => selectCard(c.id);
       card.ondblclick = () => connectToId(c.id);
       card.onkeydown = (e) => {
@@ -470,7 +691,7 @@ function renderDevice(info = deviceInfo) {
     }),
   );
   $('contactsList').replaceChildren(
-    ...contacts.map((c) => {
+    ...filteredContacts.map((c) => {
       const row = makeEl('div', 'deviceRow');
       const meta = makeEl('div', 'deviceMeta');
       meta.appendChild(makeEl('strong', '', c.name));
@@ -479,6 +700,13 @@ function renderDevice(info = deviceInfo) {
       const go = makeEl('button', 'primary', 'Войти');
       go.type = 'button';
       go.onclick = () => connectToId(c.id);
+      const copyBtn = makeEl('button', 'icon');
+      copyBtn.type = 'button';
+      copyBtn.title = 'Скопировать ID';
+      copyBtn.setAttribute('aria-label', copyBtn.title);
+      const cpIcon = makeIcon('copyIcon');
+      if (cpIcon) copyBtn.appendChild(cpIcon);
+      copyBtn.onclick = () => void copyContactId(c.id);
       const fav = makeEl('button', 'icon fav' + (c.favorite ? ' active' : ''));
       fav.type = 'button';
       fav.title = c.favorite ? 'Убрать из избранного' : 'В избранное';
@@ -517,7 +745,7 @@ function renderDevice(info = deviceInfo) {
         const res = await api.contactDelete?.(c.id);
         if (res?.device) renderDevice(res.device);
       };
-      btns.append(go, fav, edit, del);
+      btns.append(go, copyBtn, fav, edit, del);
       row.append(meta, btns);
       return row;
     }),
@@ -551,6 +779,11 @@ async function refresh() {
   $('adminBtn').hidden = !data.canElevate;
   if (Array.isArray(data.displays)) renderDisplays(data.displays);
   if (data.device) renderDevice(data.device);
+  if (typeof data.minimizeToTray === 'boolean') $('minimizeTrayToggle').checked = data.minimizeToTray;
+  if (data.autostart) {
+    $('autostartRow').hidden = !data.autostart.supported;
+    $('autostartToggle').checked = !!data.autostart.enabled;
+  }
   installedVersion = 'v' + data.appVersion;
   $('version').textContent = installedVersion;
   $('installed').textContent = installedVersion;
@@ -594,7 +827,15 @@ document.addEventListener('pointerdown', (e) => {
     !$('keysBtn').contains?.(e.target)
   )
     toggleKeys(false);
+  if (
+    !$('chatPanel').hidden &&
+    !$('chatPanel').contains?.(e.target) &&
+    !$('chatBtn').contains?.(e.target) &&
+    !$('hostChat').contains?.(e.target)
+  )
+    toggleChat(false);
 });
+$('contactSearch').oninput = () => renderDevice();
 $('adminBtn').onclick = () => void api.relaunchAdmin?.();
 $('regenId').onclick = async () => {
   const res = await api.deviceRegenerate?.();
@@ -646,11 +887,28 @@ $('renameSave').onclick = async () => {
   const res = await api.contactSave?.({
     id: renamingContactId,
     name: $('renameInput').value.trim(),
+    keepOrder: true,
   });
   if (res?.device) renderDevice(res.device);
   renamingContactId = '';
   $('renameDialog').close?.();
 };
+async function syncHostPermissions() {
+  if (role !== 'host' || !live) return;
+  const res = await api.setPermissions?.({
+    control: $('liveControl').checked,
+    clipboard: $('liveClipboard').checked,
+  });
+  if (!res) return;
+  control = !!res.control;
+  clipboardEnabled = !!res.clipboard;
+  $('liveControl').checked = control;
+  $('liveClipboard').checked = clipboardEnabled;
+  $('grant').textContent = control ? 'Мышь и клавиатура' : 'Только просмотр';
+  send({ t: 'permissions', control, clipboard: clipboardEnabled });
+}
+$('liveControl').onchange = () => void syncHostPermissions();
+$('liveClipboard').onchange = () => void syncHostPermissions();
 $('renameInput').onkeydown = (e) => {
   if (e.key === 'Enter') $('renameSave').click();
 };
@@ -710,6 +968,10 @@ $('comboWinDown').onclick = () => sendCombo(['MetaLeft', 'ArrowDown']);
 $('comboAltTab').onclick = () => sendCombo(['AltLeft', 'Tab']);
 $('comboTaskMgr').onclick = () => sendCombo(['ControlLeft', 'ShiftLeft', 'Escape']);
 $('comboWin').onclick = () => sendCombo(['MetaLeft']);
+$('comboAltF4').onclick = () => sendCombo(['AltLeft', 'F4']);
+$('comboWinE').onclick = () => sendCombo(['MetaLeft', 'KeyE']);
+$('comboWinL').onclick = () => sendCombo(['MetaLeft', 'KeyL']);
+$('comboPrtSc').onclick = () => sendCombo(['PrintScreen']);
 $('network').onchange = () => {
   $('key').value = '';
   $('own').checked = false;
@@ -898,6 +1160,7 @@ function privacy(value) {
   frameExpected = 0;
   $('redraw').disabled = paused || !live;
   if (role === 'view') {
+    api.paused?.(paused);
     $('curtain').hidden = !paused;
     $('reserve').disabled = paused || !live;
     if (paused) {
@@ -917,6 +1180,9 @@ function privacy(value) {
   if (local) for (const track of local.getTracks()) track.enabled = !paused;
   if (replacement) replacement.enabled = !paused;
   if (!live) return;
+  $('liveDisplay').disabled = paused;
+  $('liveControl').checked = control;
+  $('liveClipboard').checked = clipboardEnabled;
   $('sessionInfo').hidden = false;
   $('grant').textContent = control ? 'Мышь и клавиатура' : 'Только просмотр';
   $('channelType').textContent = paused ? 'Остановлена' : backup ? 'Резервный канал' : 'WebRTC';
@@ -1008,6 +1274,7 @@ function start(side) {
   quickRetry = 0;
   peerProof = null;
   activeTargetId = side === 'view' && /^\d{9}$/.test(invite) ? invite : '';
+  lastAttemptedNumericId = side === 'view' && /^(?:[0-9]{9}|[0-9]{12})$/.test(invite) ? invite : '';
   audioEnabled = side === 'host' && $('shareAudio').checked && $('network').value !== 'direct';
   clipboardEnabled = side === 'host' && $('shareClipboard').checked;
   remoteClipboardAvailable = false;
@@ -1078,6 +1345,9 @@ function dispose(all = false) {
   $('clipSync').hidden = true;
   $('liveDisplay').hidden = true;
   toggleKeys(false);
+  toggleChat(false);
+  setScale(false);
+  api.paused?.(false);
   video.muted = true;
   remoteStream = null;
   if (all) {
@@ -1086,6 +1356,10 @@ function dispose(all = false) {
     activeTargetId = '';
     peerProof = null;
     remoteClipboardAvailable = false;
+    chatHistory = [];
+    chatUnread = 0;
+    updateChatBadges();
+    renderChat();
   }
   replacement?.stop();
   replacement = null;
@@ -1155,10 +1429,21 @@ function end(reason) {
   $('grant').textContent = $('channelType').textContent = '';
   $('sessionInfo').hidden = true;
   $('own').onchange();
+  const restoreId =
+    reason &&
+    !['Сеанс завершён', 'Доступ отключён горячей клавишей'].includes(reason) &&
+    lastAttemptedNumericId
+      ? lastAttemptedNumericId
+      : '';
+  lastAttemptedNumericId = '';
   notice(
     reason || 'Сеанс остановлен.',
     !!reason && !['Сеанс завершён', 'Доступ отключён горячей клавишей'].includes(reason),
   );
+  if (restoreId) {
+    $('invite').value = formatId(restoreId);
+    $('invite').type = 'text';
+  }
   refresh();
 }
 function request(restart = false) {
@@ -1229,6 +1514,10 @@ api.on((m) => {
     $('updateDialog').showModal?.();
     return;
   }
+  if (m.t === 'openChat') {
+    if (live && role) toggleChat(true);
+    return;
+  }
   if (m.t === 'standby') {
     if (!role) {
       if (m.state === 'online') {
@@ -1282,6 +1571,7 @@ api.on((m) => {
     return;
   }
   if (m.t === 'trayMode') {
+    $('minimizeTrayToggle').checked = !!m.enabled;
     preference('minimizeToTray', m.enabled ? 'true' : 'false');
     return;
   }
@@ -1348,10 +1638,17 @@ api.on((m) => {
   }
   if (m.t === 'fullscreen') {
     fullscreen = m.enabled;
+    $('viewer').classList.toggle('fs', fullscreen);
+    $('fsHandle').hidden = !fullscreen;
     $('fullscreenSymbol').setAttribute('href', fullscreen ? '#shrink' : '#expand');
     $('full').title = fullscreen ? 'Выйти из полного экрана · F11' : 'На весь экран · F11';
     $('full').setAttribute('aria-pressed', String(fullscreen));
     $('full').setAttribute('aria-label', $('full').title);
+    if (fullscreen) scheduleFsHide(2500);
+    else {
+      clearTimeout(fsHideTimer);
+      setFsNavHidden(false);
+    }
     return;
   }
   if (m.t === 'end') {
@@ -1524,6 +1821,7 @@ function setLive(ok, restart = true) {
   const resumed = manual && started && role === 'view';
   recovering = false;
   quickRetry = 0;
+  lastAttemptedNumericId = '';
   if (resumed) firstFrame = false;
   if (!started) started = Date.now();
   deadline = 0;
@@ -1605,7 +1903,29 @@ function received(m, unreliable = false) {
     return;
   }
   if (m.t === 'clip' && live && !paused && clipboardEnabled) {
-    if (typeof m.text === 'string' && m.text.length && m.text.length <= 32000) api.clipIn?.(m.text);
+    if (typeof m.text === 'string' && m.text.length && m.text.length <= 16000) api.clipIn?.(m.text);
+    return;
+  }
+  if (m.t === 'chat' && live && typeof m.text === 'string') {
+    appendChat(false, m.text);
+    return;
+  }
+  if (m.t === 'permissions' && role === 'view') {
+    if (typeof m.control === 'boolean') {
+      if (control && !m.control) send({ t: 'release' });
+      control = m.control;
+    }
+    if (typeof m.clipboard === 'boolean') {
+      remoteClipboardAvailable = m.clipboard;
+      clipboardEnabled = m.clipboard;
+      $('clipSync').hidden = !m.clipboard;
+      $('clipSync').setAttribute('aria-pressed', String(m.clipboard));
+      api.setClipboard?.(m.clipboard);
+    }
+    renderInput();
+    showToast(
+      control ? 'Владелец разрешил управление' : 'Владелец перевёл сеанс в режим просмотра',
+    );
     return;
   }
   if (m.t === 'hostInfo' && role === 'view') {
@@ -1633,7 +1953,7 @@ function received(m, unreliable = false) {
     if (Array.isArray(m.list)) renderRemoteDisplays(m.list, m.activeId);
     return;
   }
-  if (m.t === 'selectDisplay' && role === 'host' && live && !backup) {
+  if (m.t === 'selectDisplay' && role === 'host' && live && !backup && !paused) {
     void api.setDisplay?.(Number(m.id)).then(async (res) => {
       if (!res) return;
       activeDisplayId = res.activeId;
@@ -1819,7 +2139,10 @@ async function refreshCapture(force = false) {
       if (local === stream) api.stop();
     };
     await sender.replaceTrack(track);
-    const audioSender = audioTrack ? p.getSenders().find((s) => s.track?.kind === 'audio') : null;
+    const audioSender = audioTrack
+      ? p.getTransceivers?.().find((t) => t.receiver?.track?.kind === 'audio')?.sender ||
+        p.getSenders().find((s) => s.track?.kind === 'audio')
+      : null;
     if (audioSender) await audioSender.replaceTrack(audioTrack).catch(() => {});
     if (p !== pc || old !== local) return;
     local = stream;
@@ -1885,11 +2208,13 @@ async function tuneTrack(mode) {
   const [width, height, fps, rate] = modes[profile(mode)];
   const track = local?.getVideoTracks()[0];
   if (!track) return;
+  const settings = track.getSettings?.();
+  const portrait = !!(settings && settings.height > settings.width);
   track.contentHint = mode === 'fast' ? 'motion' : 'detail';
   await track
     .applyConstraints({
-      width: { max: width },
-      height: { max: height },
+      width: { max: portrait ? height : width },
+      height: { max: portrait ? width : height },
       frameRate: { max: fps, ideal: fps },
     })
     .catch(() => {});
@@ -2373,19 +2698,31 @@ function maySendInput() {
     !paused &&
     $('recovery').hidden &&
     $('metrics').hidden &&
-    $('keysMenu').hidden
+    $('keysMenu').hidden &&
+    $('chatPanel').hidden
   );
 }
 function position(e, clamp = false) {
-  const r = stage.getBoundingClientRect();
   const w = backup ? frame.naturalWidth : video.videoWidth,
     h = backup ? frame.naturalHeight : video.videoHeight;
   if (!w || !h || !$('recovery').hidden) return;
-  const scale = Math.min(r.width / w, r.height / h);
-  const vw = w * scale,
+  let vw, vh, x, y;
+  if (actualScale) {
+    const media = backup ? frame : video;
+    const mr = media.getBoundingClientRect();
+    vw = mr.width;
+    vh = mr.height;
+    if (!vw || !vh) return;
+    x = (e.clientX - mr.left) / vw;
+    y = (e.clientY - mr.top) / vh;
+  } else {
+    const r = stage.getBoundingClientRect();
+    const scale = Math.min(r.width / w, r.height / h);
+    vw = w * scale;
     vh = h * scale;
-  let x = (e.clientX - r.left - r.width / 2) / vw + 0.5,
+    x = (e.clientX - r.left - r.width / 2) / vw + 0.5;
     y = (e.clientY - r.top - r.height / 2) / vh + 0.5;
+  }
   const padX = 8 / vw,
     padY = 8 / vh;
   if (!clamp && (x < -padX || x > 1 + padX || y < -padY || y > 1 + padY)) return;
@@ -2418,8 +2755,15 @@ stage.onpointerdown = stage.onpointerup = (e) => {
     }
     return;
   }
+  if (!$('chatPanel').hidden) {
+    if (e.type === 'pointerdown') {
+      ignoredPointers.add(e.pointerId);
+      toggleChat(false);
+    }
+    return;
+  }
   if (!maySendInput()) return;
-  if (![0, 1, 2].includes(e.button)) return;
+  if (![0, 1, 2, 3, 4].includes(e.button)) return;
   e.preventDefault();
   stage.focus();
   const down = e.type === 'pointerdown',
@@ -2434,22 +2778,36 @@ stage.onpointerdown = stage.onpointerup = (e) => {
 };
 stage.oncontextmenu = (e) => e.preventDefault();
 stage.onwheel = (e) => {
+  if (actualScale && !maySendInput()) return;
   e.preventDefault();
   const p = position(e);
-  if (maySendInput() && p && e.deltaY) send({ t: 'wheel', delta: e.deltaY > 0 ? -120 : 120, ...p });
+  if (maySendInput() && p && (e.deltaY || e.deltaX)) {
+    send({
+      t: 'wheel',
+      delta: e.deltaY ? (e.deltaY > 0 ? -120 : 120) : 0,
+      deltaX: e.deltaX ? (e.deltaX > 0 ? 120 : -120) : 0,
+      ...p,
+    });
+  }
 };
 document.addEventListener(
   'keydown',
   (event) => {
-    if ($('viewer').hidden || (event.code !== 'F11' && event.code !== 'Escape')) return;
-    if (event.code === 'Escape' && $('keysMenu').hidden && $('metrics').hidden && !fullscreen) return;
+    if ($('viewer').hidden) return;
+    const fsShortcut =
+      event.code === 'F11' ||
+      (event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyF');
+    const hasPopup = !$('chatPanel').hidden || !$('keysMenu').hidden || !$('metrics').hidden;
+    if (!fsShortcut && !(event.code === 'Escape' && hasPopup)) return;
     if (event.code === 'Escape') localEscape = true;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    if (event.code === 'Escape' && !$('keysMenu').hidden) toggleKeys(false);
-    else if (event.code === 'Escape' && !$('metrics').hidden) toggleStats(false);
-    else $('full').click();
+    if (event.code === 'Escape') {
+      if (!$('chatPanel').hidden) toggleChat(false);
+      else if (!$('keysMenu').hidden) toggleKeys(false);
+      else if (!$('metrics').hidden) toggleStats(false);
+    } else $('full').click();
   },
   true,
 );

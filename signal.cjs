@@ -111,8 +111,13 @@ class Link extends EventEmitter {
       this.channel = null;
       if (this.closed) return;
       if (this.quick && !this.established && (code === 4004 || code === 4009 || code === 4003)) {
-        if (code === 4004 && this.tries < 2) {
-          this.emit('state', 'Ищу компьютер… Повторяю подключение…');
+        if ((code === 4004 || (code === 4009 && this.role === 'host')) && this.tries < 2) {
+          this.emit(
+            'state',
+            code === 4009
+              ? 'Освобождаю ID… Повторяю подключение…'
+              : 'Ищу компьютер… Повторяю подключение…',
+          );
           const delay = 1200 * (this.tries + 1);
           this.tries++;
           this.retry = setTimeout(() => this.connect(), delay);

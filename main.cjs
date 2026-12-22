@@ -23,28 +23,39 @@ const updateStore = require(path.join(app.getAppPath(), 'updates.cjs')).store;
 const appVersion = require('./package.json').version;
 let checking = false,
   notifiedVersion = '',
-  latestUpdate = null;
-function notifyNewUpdate(info) {
-  if (!info?.version || info.version === notifiedVersion) return;
-  notifiedVersion = info.version;
+  latestUpdate = null,
+  balloonAction = null,
+  lastChatNotifyAt = 0,
+  lastScreenshotPath = '';
+function notifyBalloon(title, content, onClick = null) {
   try {
     if (!tray || tray.isDestroyed() || typeof tray.displayBalloon !== 'function') return;
-    const firstLine =
-      String(info.notes || '')
-        .split(/\r?\n/)
-        .map((s) => s.replace(/^[-•*]\s+/, '').trim())
-        .find(Boolean) || 'Нажми, чтобы посмотреть список изменений и обновить.';
-    const content = firstLine.length > 200 ? firstLine.slice(0, 197) + '…' : firstLine;
+    const text = String(content || '').trim();
+    if (!text) return;
+    balloonAction = typeof onClick === 'function' ? onClick : null;
     tray.displayBalloon({
       icon: trayIcon && !trayIcon.isEmpty() ? trayIcon : undefined,
       iconType: trayIcon && !trayIcon.isEmpty() ? 'custom' : 'info',
-      title: 'Обновление FlowDesk v' + info.version,
-      content,
+      title: String(title || 'FlowDesk').slice(0, 64),
+      content: text.length > 200 ? text.slice(0, 197) + '…' : text,
       respectQuietTime: true,
     });
   } catch {
     // Ignore OS notification errors.
   }
+}
+function notifyNewUpdate(info) {
+  if (!info?.version || info.version === notifiedVersion) return;
+  notifiedVersion = info.version;
+  const firstLine =
+    String(info.notes || '')
+      .split(/\r?\n/)
+      .map((s) => s.replace(/^[-•*]\s+/, '').trim())
+      .find(Boolean) || 'Нажми, чтобы посмотреть список изменений и обновить.';
+  notifyBalloon('Обновление FlowDesk v' + info.version, firstLine, () => {
+    showWindow();
+    post('openUpdate');
+  });
 }
 async function checkUpdates(manual = false) {
   if (checking) return;
@@ -147,6 +158,8 @@ let win,
   minimizeToTray = true,
   active,
   standby = null,
+  standbyRetry = null,
+  standbyFailures = 0,
   shuttingDown = false,
   keyboard,
   hotkey = false,
@@ -322,7 +335,7 @@ function syncClipWatch(s) {
       if (
         typeof text !== 'string' ||
         !text.length ||
-        text.length > 32000 ||
+        text.length > 16000 ||
         text === s.lastClip ||
         (s.invite && text === s.invite)
       )
@@ -475,6 +488,13 @@ function grace(s) {
   }, 45000);
 }
 async function confirmAccess(s, code, peer = null) {
+  if (!win?.isVisible?.() || !win?.isFocused?.()) {
+    notifyBalloon(
+      'Входящий запрос FlowDesk',
+      (peer?.name ? peer.name + ' · ' : '') + 'Номер ' + code + '. Нажми, чтобы ответить.',
+      () => showWindow(),
+    );
+  }
   showWindow();
   win.flashFrame(true);
   const prompt = new AbortController();
@@ -604,6 +624,13 @@ async function request(s, msg) {
     if (decision === 'trust' && verified?.valid && store) {
       post('device', store.trustPeer(verified.key, verified.name));
     }
+  } else if (trusted && (!win?.isVisible?.() || !win?.isFocused?.())) {
+    notifyBalloon(
+      'FlowDesk · Подключился доверенный ПК',
+      (verified?.name || trusted.name || 'Устройство') +
+        (s.control ? ' (с управлением)' : ' (просмотр)'),
+      () => showWindow(),
+    );
   }
   s.pending = null;
   clearTimeout(s.deadline);
@@ -726,6 +753,8 @@ function bindLinkEvents(s, link, target) {
   });
 }
 function stopStandby() {
+  clearTimeout(standbyRetry);
+  standbyRetry = null;
   if (!standby) return;
   const st = standby;
   standby = null;
@@ -733,6 +762,8 @@ function stopStandby() {
   st.link?.close();
 }
 function startStandby() {
+  clearTimeout(standbyRetry);
+  standbyRetry = null;
   if (shuttingDown || active || !hostPrefs.acceptIncoming || !win || win.isDestroyed()) {
     if (!active && !hostPrefs.acceptIncoming) post('standby', { state: 'off' });
     return;
@@ -765,6 +796,7 @@ function startStandby() {
   link.on('ready', () => {
     if (standby !== st) return;
     st.online = true;
+    standbyFailures = 0;
     post('standby', { state: 'online' });
   });
   link.on('state', () => {
@@ -775,7 +807,16 @@ function startStandby() {
   link.on('fatal', () => {
     if (standby !== st) return;
     stopStandby();
-    post('standby', { state: 'off' });
+    if (!shuttingDown && !active && hostPrefs.acceptIncoming) {
+      post('standby', { state: 'connecting' });
+      const delay = Math.min(30000, 5000 * 2 ** Math.min(3, standbyFailures++));
+      standbyRetry = setTimeout(() => {
+        standbyRetry = null;
+        startStandby();
+      }, delay);
+    } else {
+      post('standby', { state: 'off' });
+    }
   });
   link.on('pair', (ice) => {
     if (standby !== st) return;
@@ -951,6 +992,28 @@ function displaySize() {
   const { size, scaleFactor } = screen.getPrimaryDisplay();
   return Math.round(size.width * scaleFactor) + ' × ' + Math.round(size.height * scaleFactor);
 }
+function portableExePath() {
+  if (process.platform !== 'win32') return '';
+  const launcher = process.env.PORTABLE_EXECUTABLE_FILE;
+  try {
+    if (launcher && path.isAbsolute(launcher) && /\.exe$/i.test(launcher) && fs.existsSync(launcher))
+      return launcher;
+  } catch {
+    return '';
+  }
+  return '';
+}
+function getAutostart() {
+  const exe = portableExePath();
+  if (!app.isPackaged || !exe || typeof app.getLoginItemSettings !== 'function')
+    return { supported: false, enabled: false };
+  try {
+    const res = app.getLoginItemSettings({ path: exe, args: ['--tray'] });
+    return { supported: true, enabled: !!res.openAtLogin };
+  } catch {
+    return { supported: false, enabled: false };
+  }
+}
 ipcMain.handle(
   'init',
   (e) =>
@@ -964,13 +1027,117 @@ ipcMain.handle(
       isAdmin: adminMode,
       canElevate: process.platform === 'win32' && !adminMode,
       device: getDevice()?.info() || null,
+      autostart: getAutostart(),
+      minimizeToTray,
     },
 );
+ipcMain.handle('setAutostart', (e, enabled) => {
+  if (!valid(e)) return getAutostart();
+  const exe = portableExePath();
+  if (!app.isPackaged || !exe || typeof app.setLoginItemSettings !== 'function')
+    return { supported: false, enabled: false };
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!enabled, path: exe, args: ['--tray'] });
+  } catch {
+    // Ignore restricted policy errors.
+  }
+  return getAutostart();
+});
 ipcMain.handle('relaunchAdmin', (e) => (valid(e) ? triggerAdminRelaunch() : { ok: false }));
 ipcMain.handle('setDisplay', (e, displayId) => {
-  if (!valid(e) || active?.role !== 'host') return null;
+  if (!valid(e) || active?.role !== 'host' || !active.allowed || active.paused) return null;
   const activeId = applySessionDisplay(active, displayId);
   return { activeId, displays: displaysList() };
+});
+ipcMain.handle('setPermissions', (e, perms) => {
+  const s = active;
+  if (!valid(e) || s?.role !== 'host' || !s.allowed || !perms || typeof perms !== 'object')
+    return null;
+  if (typeof perms.control === 'boolean') {
+    if (perms.control && !keyboard) {
+      try {
+        keyboard = controller();
+      } catch {
+        return {
+          error: 'Модуль ввода недоступен.',
+          control: s.control,
+          clipboard: s.clipboard,
+        };
+      }
+    }
+    if (!perms.control && s.control) keyboard?.release();
+    s.control = perms.control;
+    if (!s.paused) {
+      setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
+    }
+  }
+  if (typeof perms.clipboard === 'boolean') {
+    s.clipboard = perms.clipboard;
+    syncClipWatch(s);
+  }
+  return { control: s.control, clipboard: s.clipboard };
+});
+ipcMain.on('paused', (e, value) => {
+  if (!valid(e) || active?.role !== 'view') return;
+  active.paused = value === true;
+  if (active.paused) stopClipWatch(active);
+  else syncClipWatch(active);
+});
+ipcMain.handle('saveScreenshot', async (e, dataUrl) => {
+  if (!valid(e) || active?.role !== 'view' || !active.live) return { ok: false };
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,'))
+    return { ok: false, error: 'Неверный формат изображения' };
+  const b64 = dataUrl.slice('data:image/png;base64,'.length);
+  if (!b64 || b64.length > 24 * 1024 * 1024) return { ok: false, error: 'Скриншот слишком большой' };
+  const buf = Buffer.from(b64, 'base64');
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (buf.length < 16 || buf.length > 16 * 1024 * 1024 || !buf.subarray(0, 8).equals(pngSig))
+    return { ok: false, error: 'Неверный PNG-файл' };
+  try {
+    const dir = path.join(app.getPath('pictures'), 'FlowDesk');
+    fs.mkdirSync(dir, { recursive: true });
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp =
+      now.getFullYear() +
+      '-' +
+      pad(now.getMonth() + 1) +
+      '-' +
+      pad(now.getDate()) +
+      '_' +
+      pad(now.getHours()) +
+      '-' +
+      pad(now.getMinutes()) +
+      '-' +
+      pad(now.getSeconds());
+    let filePath = path.join(dir, 'FlowDesk-' + stamp + '.png');
+    for (let i = 1; fs.existsSync(filePath) && i < 100; i++) {
+      filePath = path.join(dir, 'FlowDesk-' + stamp + '-' + i + '.png');
+    }
+    fs.writeFileSync(filePath, buf);
+    lastScreenshotPath = filePath;
+    return { ok: true, name: path.basename(filePath) };
+  } catch {
+    return { ok: false, error: 'Не удалось сохранить скриншот' };
+  }
+});
+ipcMain.on('revealScreenshot', (e) => {
+  if (!valid(e) || !lastScreenshotPath) return;
+  try {
+    if (fs.existsSync(lastScreenshotPath)) shell.showItemInFolder(lastScreenshotPath);
+  } catch {
+    // Ignore shell reveal errors.
+  }
+});
+ipcMain.on('notifyChat', (e, text) => {
+  if (!valid(e) || !active?.live || typeof text !== 'string') return;
+  if (win?.isVisible?.() && win?.isFocused?.()) return;
+  if (Date.now() - lastChatNotifyAt < 4000) return;
+  lastChatNotifyAt = Date.now();
+  notifyBalloon('FlowDesk · Сообщение в чате', text.slice(0, 140), () => {
+    showWindow();
+    post('openChat');
+  });
 });
 ipcMain.on('setClipboard', (e, enabled) => {
   if (valid(e) && active) {
@@ -986,7 +1153,7 @@ ipcMain.on('clipIn', (e, text) => {
     !active.clipboard ||
     typeof text !== 'string' ||
     !text.length ||
-    text.length > 32000
+    text.length > 16000
   )
     return;
   active.lastClip = text;
@@ -1323,8 +1490,10 @@ app.whenReady().then(() => {
   require('electron').nativeTheme.themeSource = 'dark';
   const appIcon = nativeImage ? loadAppIcon() : path.join(__dirname, 'assets', 'flowdesk.png');
   trayIcon = appIcon && typeof appIcon === 'object' ? appIcon : null;
+  const startInTray = process.argv.includes('--tray') && process.platform === 'win32';
   win = new BrowserWindow({
     icon: appIcon,
+    show: !startInTray,
     width: 1000,
     height: 684,
     minWidth: 850,
@@ -1346,8 +1515,10 @@ app.whenReady().then(() => {
     tray.on('click', showWindow);
     tray.on('double-click', showWindow);
     tray.on('balloon-click', () => {
-      showWindow();
-      post('openUpdate');
+      const fn = balloonAction;
+      balloonAction = null;
+      if (fn) fn();
+      else showWindow();
     });
     updateTray();
   }

@@ -110,7 +110,10 @@ function fileTransfer({ api, active, show }) {
       if (!ok) return cancel('Не удалось записать файл');
       task.done += data.byteLength;
       progress(task);
-      if (task.done % 262144 === 0) control({ t: 'ack', id: task.id, done: task.done });
+      if (task.done - (task.acked || 0) >= 262144) {
+        task.acked = task.done;
+        control({ t: 'ack', id: task.id, done: task.done });
+      }
       return;
     }
     if (data.length > 2048) return;
