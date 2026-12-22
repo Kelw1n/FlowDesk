@@ -759,7 +759,7 @@ function renderDevice(info = deviceInfo) {
   $('idServerStatus').classList.toggle('error', false);
   $('idServerStatus').textContent = idServer
     ? 'Свой сервер ID · ' + idServer
-    : 'Стандартный сервер ID не поддерживает видео-релей. Укажи свой бесплатный сервер на Render.com — заработает WSS-релей в обе стороны.';
+    : 'Используется встроенный сервер FlowDesk ID с TURN (60 FPS) и резервным WSS-443 релеем. Свой адрес указывать не обязательно.';
   const turn = info.turn && info.turn.configured ? info.turn : null;
   if (document.activeElement !== $('turnUrls'))
     $('turnUrls').value = turn ? turn.urls.join(', ') : '';

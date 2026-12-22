@@ -7,7 +7,7 @@ const {
   createHmac,
 } = require('node:crypto');
 const { isIPv4 } = require('node:net');
-const endpoint = 'wss://flowdesk-id-production.up.railway.app';
+const endpoint = 'wss://kelw1n-desk.duckdns.org';
 // A local ID contains a compact address and a random suffix. IDs are public locators, not passwords.
 const ranges = [
   [10, 0, 0, 0, 2 ** 24],

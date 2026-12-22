@@ -168,8 +168,7 @@ jobs:
           git -C "$feed" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Signed FlowDesk update $TAG"
           git -C "$feed" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/ota-$TAG"
           notes=$(printf '%s\n' \
-            "- Новый бесплатный сервер ID + TURN + WSS-релей на чистом Node.js 24 (server/quick.cjs) с деплоем в 1 клик на Render.com без карты" \
-            "- Автоматический переход на зашифрованный WSS-443 видео-релей, если сервер ID сообщает relay: true (работает через VPN, ТСПУ и строгий NAT без настройки TURN)" \
-            "- В разделе «Устройства» добавлено поле для своего адреса сервера ID (wss://...onrender.com)" \
-            "- Увеличен таймаут рукопожатия до 25 с для пробуждения бесплатных серверов Render.com")
+            "- Встроенный сервер ID по умолчанию переведён на выделенный VPS в Москве (wss://kelw1n-desk.duckdns.org) со своим CoTURN (60 FPS) и резервным E2E WSS-443 релеем" \
+            "- Для подключения по 9-значному ID больше не нужно ничего настраивать вручную — достаточно обновить FlowDesk на обоих ПК" \
+            "- Обновлены подсказки в разделе «Устройства» и в справке")
           gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "$notes"
