@@ -564,14 +564,18 @@ function bindLinkEvents(s, link, target) {
   link.on('ready', () => {
     if (active !== s) return;
     clearTimeout(s.dialTimer);
-    if (s.role === 'host' && !s.allowed)
+    if (s.role === 'host' && !s.allowed) {
+      if (s.fromStandby) {
+        stop('', false);
+        return;
+      }
       post('waiting', {
         own: s.own,
         permanent: s.permanent,
         expires: s.expires,
         code: s.quick ? s.secret : null,
       });
-    else if (!s.live)
+    } else if (!s.live)
       post('status', {
         text: target ? 'Связь установлена. Сверяю приглашение…' : 'Сервер доступен, жду второй ПК…',
       });
@@ -607,13 +611,18 @@ function bindLinkEvents(s, link, target) {
     s.prompt = null;
     s.bound = false;
     s.pending = null;
-    if (s.role === 'host' && !s.allowed)
+    if (s.role === 'host' && !s.allowed) {
+      if (s.fromStandby) {
+        stop('Собеседник отменил подключение', false);
+        return;
+      }
       return post('waiting', {
         own: s.own,
         permanent: s.permanent,
         expires: s.expires,
         code: s.quick ? s.secret : null,
       });
+    }
     post('status', { text: 'Жду повторного подключения…' });
   });
   link.on('pair', (ice) => {
@@ -714,6 +723,7 @@ function startStandby() {
     }
     standby = null;
     st.standby = false;
+    st.fromStandby = true;
     active = st;
     st.control = hostPrefs.control === true;
     st.audio = hostPrefs.audio === true && process.platform === 'win32';

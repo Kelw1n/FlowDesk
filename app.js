@@ -546,9 +546,25 @@ $('regenId').onclick = async () => {
   if (res?.error) $('contactFormError').textContent = res.error;
   else if (res?.device) renderDevice(res.device);
 };
+let saveNameTimer;
 $('saveDeviceName').onclick = async () => {
   const res = await api.deviceRename?.($('myDeviceName').value);
-  if (res?.device) renderDevice(res.device);
+  if (res?.device) {
+    renderDevice(res.device);
+    clearTimeout(saveNameTimer);
+    $('saveDeviceName').textContent = 'Сохранено';
+    saveNameTimer = setTimeout(() => ($('saveDeviceName').textContent = 'Сохранить'), 1800);
+  }
+};
+$('myDeviceName').onkeydown = (e) => {
+  if (e.key === 'Enter') $('saveDeviceName').click();
+};
+$('newContactId').oninput = () => {
+  const digits = $('newContactId').value.replace(/\D/g, '').slice(0, 9);
+  $('newContactId').value = digits.replace(/(\d{3})(?=\d)/g, '$1 ');
+};
+$('newContactName').onkeydown = $('newContactId').onkeydown = (e) => {
+  if (e.key === 'Enter') $('addContact').click();
 };
 $('addContact').onclick = async () => {
   const raw = $('newContactId').value.replace(/[ -]/g, '');
@@ -589,7 +605,7 @@ $('liveDisplay').onchange = async () => {
   if (!res) return;
   activeDisplayId = res.activeId;
   renderDisplays(res.displays, res.activeId);
-  await refreshCapture().catch(() => {});
+  await refreshCapture(true).catch(() => {});
   send({ t: 'displays', list: res.displays, activeId: res.activeId });
 };
 $('remoteDisplay').onchange = () => {
@@ -616,6 +632,7 @@ $('muteAudio').onclick = () => {
   stage.focus();
 };
 function toggleKeys(open) {
+  if (open && !$('metrics').hidden) toggleStats(false);
   $('keysMenu').hidden = !open;
   $('keysBtn').setAttribute('aria-expanded', String(open));
   if (!open && role === 'view' && !$('viewer').hidden) stage.focus();
@@ -624,7 +641,10 @@ function sendCombo(codes) {
   toggleKeys(false);
   if (role !== 'view' || !control || !inputEnabled || !live || paused) return;
   for (const code of codes) send({ t: 'key', code, down: true });
-  for (const code of [...codes].reverse()) send({ t: 'key', code, down: false });
+  setTimeout(() => {
+    if (role !== 'view' || !control || !live || paused) return;
+    for (const code of [...codes].reverse()) send({ t: 'key', code, down: false });
+  }, 45);
   stage.focus();
 }
 $('keysBtn').onclick = () => {
@@ -727,6 +747,7 @@ $('reply').onkeydown = (e) => {
   if (e.key === 'Enter') $('accept').click();
 };
 function toggleStats(open) {
+  if (open && !$('keysMenu').hidden) toggleKeys(false);
   if (open && role === 'view' && live && control) send({ t: 'release' });
   $('metrics').hidden = !open;
   $('meters').setAttribute('aria-expanded', String(open));
@@ -852,7 +873,7 @@ function privacy(value) {
   msg(paused ? 'Показ на паузе' : control ? 'Управление разрешено' : 'Экран транслируется');
   $('detail').textContent = paused
     ? 'Гость не видит экран и не может управлять компьютером.'
-    : 'Собеседник видит основной экран. Показ можно поставить на паузу в любой момент.';
+    : 'Собеседник видит выбранный экран. Показ можно поставить на паузу в любой момент.';
   send({ t: 'privacy', paused });
 }
 
@@ -908,6 +929,8 @@ function start(side) {
   if (role) return;
   let invite = $('invite').value.trim();
   if (/^[0-9 -]+$/.test(invite)) invite = invite.replace(/[ -]/g, '');
+  if (side === 'view' && deviceInfo?.id && invite === deviceInfo.id)
+    return fieldError('invite', 'Это твой собственный ID. Введи ID другого компьютера.');
   if (side === 'view' && !/^(?:[0-9]{9}|[0-9]{12})$/.test(invite) && !/^(FD1\||FD2\.)/.test(invite))
     return fieldError(
       'invite',
@@ -1133,6 +1156,9 @@ api.on((m) => {
   }
   if (m.t === 'incoming') {
     if (role) return;
+    for (const dlgId of ['devicesDialog', 'renameDialog', 'updateDialog', 'guide']) {
+      $(dlgId).close?.();
+    }
     role = 'host';
     quickMode = true;
     signalOnly = true;
@@ -1494,6 +1520,11 @@ function received(m, unreliable = false) {
       $('clipSync').hidden = false;
       $('clipSync').setAttribute('aria-pressed', 'true');
       api.setClipboard?.(true);
+    } else {
+      remoteClipboardAvailable = false;
+      clipboardEnabled = false;
+      $('clipSync').hidden = true;
+      api.setClipboard?.(false);
     }
     return;
   }
@@ -1506,7 +1537,7 @@ function received(m, unreliable = false) {
       if (!res) return;
       activeDisplayId = res.activeId;
       renderDisplays(res.displays, res.activeId);
-      await refreshCapture().catch(() => {});
+      await refreshCapture(true).catch(() => {});
       send({ t: 'displays', list: res.displays, activeId: res.activeId });
     });
     return;
@@ -1665,11 +1696,12 @@ async function captureMedia(withAudio) {
   });
 }
 // Keep the authenticated channel and the current capture until the replacement succeeds.
-async function refreshCapture() {
+async function refreshCapture(force = false) {
   const p = pc,
     old = local,
     generation = version;
-  if (!p || !old || !live || paused || backup || refreshing || Date.now() - lastRepair < 4000) return;
+  if (!p || !old || !live || paused || backup || refreshing || (!force && Date.now() - lastRepair < 4000))
+    return;
   const sender = p.getSenders().find((s) => s.track === old.getVideoTracks()[0]);
   if (!sender) return;
   refreshing = true;
