@@ -377,3 +377,14 @@ test('viewer applies live host permission changes and toggles 1:1 scale mode', (
   assert.equal(run('actualScale'), false);
   assert.equal(element('scaleLabel').textContent, 'По окну');
 });
+test('hasTurnServers detects TURN entries and request forwards relay retry flag', () => {
+  const { run } = renderer();
+  assert.equal(run("hasTurnServers([{ urls: 'stun:stun.cloudflare.com:3478' }])"), false);
+  assert.equal(
+    run("hasTurnServers([{ urls: ['turns:turn.cloudflare.com:443?transport=tcp'] }])"),
+    true,
+  );
+  run('globalThis.sentSignals=[]; api.signal=(m)=>globalThis.sentSignals.push(m); request(true, true)');
+  assert.equal(run('globalThis.sentSignals[0].relay'), true);
+  assert.equal(run('globalThis.sentSignals[0].restart'), true);
+});

@@ -30,9 +30,14 @@ async function issueTurnIce(): Promise<IceServer[]> {
     );
     if (!res.ok) throw Error('TURN HTTP ' + res.status);
     const data = (await res.json()) as { iceServers?: unknown };
-    if (!Array.isArray(data?.iceServers)) return [];
+    const rawServers = Array.isArray(data?.iceServers)
+      ? data.iceServers
+      : data?.iceServers
+        ? [data.iceServers]
+        : [];
+    if (!rawServers.length) return [];
     const list: IceServer[] = [];
-    for (const entry of data.iceServers as Array<Record<string, unknown>>) {
+    for (const entry of rawServers as Array<Record<string, unknown>>) {
       if (
         !entry ||
         typeof entry.username !== 'string' ||
@@ -46,13 +51,13 @@ async function issueTurnIce(): Promise<IceServer[]> {
         .filter(
           (u): u is string =>
             typeof u === 'string' &&
-            /^turns?:turn\.cloudflare\.com:(3478|5349|443|80)\?transport=(tcp|udp)$/.test(u),
+            /^turns?:turn\.cloudflare\.com:(3478|5349|443|80|53)\?transport=(tcp|udp)$/.test(u),
         );
       if (urls.length) list.push({ urls, username: entry.username, credential: entry.credential });
     }
     return list;
-  } catch {
-    console.warn('TURN unavailable; using direct WebRTC');
+  } catch (err) {
+    console.warn('TURN unavailable; using direct WebRTC:', err instanceof Error ? err.message : err);
     return [];
   }
 }
@@ -82,7 +87,8 @@ const server = Bun.serve<Client['data']>({
   port: Number(process.env.PORT || 3000),
   fetch(req, server) {
     const path = new URL(req.url).pathname;
-    if (path === '/health') return new Response('ok');
+    if (path === '/health')
+      return new Response('ok', { headers: { 'x-flowdesk-turn': turnEnabled ? '1' : '0' } });
     if (
       path !== '/' ||
       req.headers.has('origin') ||

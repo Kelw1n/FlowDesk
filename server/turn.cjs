@@ -16,9 +16,10 @@ function cloudflare(id, secret, request = fetch) {
     });
     if (!result.ok) throw Error('TURN credentials unavailable');
     const { iceServers } = await result.json();
-    if (!Array.isArray(iceServers)) throw Error('Invalid TURN response');
+    const entries = Array.isArray(iceServers) ? iceServers : iceServers ? [iceServers] : [];
+    if (!entries.length) throw Error('Invalid TURN response');
     const list = [];
-    for (const entry of iceServers) {
+    for (const entry of entries) {
       if (
         !entry ||
         typeof entry.username !== 'string' ||
@@ -32,7 +33,7 @@ function cloudflare(id, secret, request = fetch) {
         .filter(
           (u) =>
             typeof u === 'string' &&
-            /^turns?:turn\.cloudflare\.com:(3478|5349|443|80)\?transport=(tcp|udp)$/.test(u),
+            /^turns?:turn\.cloudflare\.com:(3478|5349|443|80|53)\?transport=(tcp|udp)$/.test(u),
         );
       if (urls.length) list.push({ urls, username: entry.username, credential: entry.credential });
     }

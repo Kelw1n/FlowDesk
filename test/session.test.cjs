@@ -171,7 +171,11 @@ test('Cloudflare adapter exposes only temporary credentials and approved TURN ad
         iceServers: [
           { urls: ['stun:stun.cloudflare.com:3478'] },
           {
-            urls: ['turns:turn.cloudflare.com:443?transport=tcp', 'turn:bad.example:443'],
+            urls: [
+              'turns:turn.cloudflare.com:443?transport=tcp',
+              'turn:turn.cloudflare.com:53?transport=udp',
+              'turn:bad.example:443',
+            ],
             username: 'short',
             credential: 'temporary',
             ignored: 'server-only',
@@ -182,7 +186,10 @@ test('Cloudflare adapter exposes only temporary credentials and approved TURN ad
   });
   assert.deepEqual(await issue(), [
     {
-      urls: ['turns:turn.cloudflare.com:443?transport=tcp'],
+      urls: [
+        'turns:turn.cloudflare.com:443?transport=tcp',
+        'turn:turn.cloudflare.com:53?transport=udp',
+      ],
       username: 'short',
       credential: 'temporary',
     },

@@ -149,6 +149,7 @@ let inputEnabled = true,
 let quickMode = false,
   signalOnly = false,
   quickRetry = 0,
+  relayOnly = false,
   uipiBlocked = false,
   deviceInfo = null,
   displays = [],
@@ -1272,6 +1273,7 @@ function start(side) {
   inputEnabled = true;
   uipiBlocked = false;
   quickRetry = 0;
+  relayOnly = false;
   peerProof = null;
   activeTargetId = side === 'view' && /^\d{9}$/.test(invite) ? invite : '';
   lastAttemptedNumericId = side === 'view' && /^(?:[0-9]{9}|[0-9]{12})$/.test(invite) ? invite : '';
@@ -1353,6 +1355,7 @@ function dispose(all = false) {
   if (all) {
     repairCount = 0;
     quickRetry = 0;
+    relayOnly = false;
     activeTargetId = '';
     peerProof = null;
     remoteClipboardAvailable = false;
@@ -1417,6 +1420,7 @@ function end(reason) {
   $('curtain').hidden = true;
   uipiBlocked = false;
   quickRetry = 0;
+  relayOnly = false;
   $('uipiBanner').hidden = true;
   control = false;
   ice = [];
@@ -1446,12 +1450,21 @@ function end(reason) {
   }
   refresh();
 }
-function request(restart = false) {
+function hasTurnServers(list = ice) {
+  return (
+    Array.isArray(list) &&
+    list.some((entry) =>
+      [].concat(entry?.urls || []).some((u) => typeof u === 'string' && /^turns?:/i.test(u)),
+    )
+  );
+}
+function request(restart = false, relay = false) {
   requestTime = Date.now();
   api.signal({
     t: 'request',
     resume,
     restart,
+    relay: relay === true,
     mode: $('profile').value,
     ...(peerProof || {}),
   });
@@ -1757,7 +1770,7 @@ api.on((m) => {
     );
     deadline = 0;
     updateClock();
-    const pendingCapture = capture(m.mode);
+    const pendingCapture = capture(m.mode, m.relay === true);
     const generation = version;
     pendingCapture.catch((e) => {
       if (generation === version) fatal(e);
@@ -2037,11 +2050,12 @@ function channel(c) {
     } catch {}
   };
 }
-function peer(session) {
+function peer(session, relay = relayOnly) {
   sid = session;
   begin = Date.now();
   const p = (pc = new RTCPeerConnection({
     iceServers: ice,
+    ...(relay && hasTurnServers() ? { iceTransportPolicy: 'relay' } : {}),
     bundlePolicy: 'max-bundle',
     iceCandidatePoolSize: 2,
   }));
@@ -2348,8 +2362,9 @@ async function finishManual(sdp) {
     } else fatal(e);
   }
 }
-async function capture(mode) {
+async function capture(mode, relay = false) {
   dispose();
+  relayOnly = relay === true;
   const v = version;
   if (!local) {
     const stream = await captureMedia(audioEnabled);
@@ -2365,7 +2380,7 @@ async function capture(mode) {
   const track = local.getVideoTracks()[0];
   track.contentHint = 'detail';
   for (const t of local.getTracks()) t.enabled = !paused;
-  const p = peer(id());
+  const p = peer(id(), relayOnly);
   for (const t of local.getTracks()) p.addTrack(t, local);
   await tune(mode);
   if (p !== pc) return;
@@ -2396,7 +2411,7 @@ async function onSignal(m) {
     msg('Подключаю видео…');
     $('verify').hidden = true;
     $('detail').textContent = '';
-    const p = peer(m.sid);
+    const p = peer(m.sid, relayOnly);
     await remote(p, 'offer', m.sdp);
     if (pc !== p) return;
     const answer = await p.createAnswer();
@@ -2666,11 +2681,19 @@ setInterval(() => {
       return;
     }
     if (signalOnly) {
-      if ((now - begin > 14000 || pc?.connectionState === 'failed') && quickRetry < 1) {
+      const turnAvailable = hasTurnServers();
+      const retryAfter = turnAvailable ? 10000 : 14000;
+      if ((now - begin > retryAfter || pc?.connectionState === 'failed') && quickRetry < 1) {
         quickRetry++;
+        relayOnly = turnAvailable;
+        if (pc) {
+          const old = pc;
+          pc = null;
+          old.close();
+        }
         begin = now;
-        msg('Пробую другой маршрут…');
-        request(true);
+        msg(relayOnly ? 'Переключаюсь на Cloudflare TURN…' : 'Пробую другой маршрут…');
+        request(true, relayOnly);
         return;
       }
       if (now - begin > 22000 || pc?.connectionState === 'failed') {
@@ -2679,7 +2702,9 @@ setInterval(() => {
         api.stop();
         end(
           hasPublic
-            ? 'D02 · ID найден, но строгий NAT не пропускает прямое видео. Попробуй другую сеть, Tailscale или WSS с TURN.'
+            ? turnAvailable
+              ? 'D02 · Не удалось установить видео даже через TURN. Проверь фаервол или попробуй другую сеть.'
+              : 'D02 · ID найден, но строгий NAT или VPN блокирует прямое видео (TURN на сервере не включён). Отключи VPN или настрой Cloudflare TURN на Railway.'
             : 'D01 · Сеть блокирует STUN (VPN, фаервол или строгий NAT). Отключи VPN или попробуй Tailscale / WSS с TURN.',
         );
       }

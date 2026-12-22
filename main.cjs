@@ -387,7 +387,7 @@ function adapters() {
       for (const { address: ip, internal } of list || []) {
         if (internal || !privateIP(ip) || choices.has(ip)) continue;
         const virtual =
-          /vpn|virtual|vethernet|wsl|docker|tailscale|wireguard|vmware|zerotier|tunnel|wintun|radmin|hamachi|amnezia|awg|vbox|virtualbox|hyper-v|clash|mihomo|sing-box|nekoray|outline|tap-windows|nordlynx|proton/i.test(
+          /vpn|virtual|vethernet|wsl|docker|tailscale|wireguard|vmware|zerotier|tunnel|wintun|radmin|hamachi|amnezia|amneziawg|awg|vbox|virtualbox|hyper-v|clash|mihomo|sing-box|singbox|nekoray|nekobox|outline|tap-windows|nordlynx|proton|happ|xray|v2ray|hiddify/i.test(
             name,
           );
         const rank = ip.startsWith('169.254.') ? 3 : virtual || ip.startsWith('100.') ? 2 : 1;
@@ -649,6 +649,7 @@ async function request(s, msg) {
     ice: s.ice,
     control: s.control,
     mode: msg.mode,
+    relay: msg.relay === true,
     paused: !!s.paused,
     audio: !!s.audio,
     clipboard: !!s.clipboard,
