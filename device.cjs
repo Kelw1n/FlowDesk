@@ -13,6 +13,37 @@ const {
 
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 const SIG_RE = /^[A-Za-z0-9_-]{80,100}$/;
+const TURN_URL_RE = /^turns?:[a-z0-9.-]+(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?$/i;
+
+function sanitizeTurn(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const tokens = Array.isArray(raw.urls)
+    ? raw.urls
+    : typeof raw.urls === 'string'
+      ? raw.urls.split(/[\s,]+/)
+      : [];
+  const urls = [];
+  for (const item of tokens) {
+    if (typeof item !== 'string') continue;
+    let url = item.trim();
+    if (!url) continue;
+    if (/^[a-z0-9.-]+:\d{1,5}$/i.test(url)) url = 'turn:' + url;
+    if (!TURN_URL_RE.test(url) || urls.includes(url)) continue;
+    urls.push(url);
+    if (urls.length >= 6) break;
+  }
+  const cleanField = (val) =>
+    typeof val === 'string'
+      ? val
+          .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+          .trim()
+          .slice(0, 256)
+      : '';
+  const username = cleanField(raw.username);
+  const credential = cleanField(raw.credential);
+  if (!urls.length || !username || !credential) return null;
+  return { urls, username, credential };
+}
 
 function cleanName(value, fallback = 'Компьютер') {
   if (typeof value !== 'string') return fallback;
@@ -126,6 +157,7 @@ function sanitizeState(raw) {
     signPrivateKey,
     trusted,
     contacts: sortContacts([...contactMap.values()]),
+    turn: sanitizeTurn(src.turn),
   };
 }
 
@@ -173,6 +205,9 @@ function open(storageDir) {
         favorite: c.favorite,
         lastUsed: c.lastUsed,
       })),
+      turn: state.turn
+        ? { urls: [...state.turn.urls], username: state.turn.username, configured: true }
+        : null,
     };
   }
 
@@ -305,6 +340,48 @@ function open(storageDir) {
     return info();
   }
 
+  function setTurn(input) {
+    if (!input || input.clear === true) {
+      state.turn = null;
+      save();
+      return { device: info() };
+    }
+    const credential =
+      typeof input.credential === 'string' && input.credential.trim()
+        ? input.credential
+        : state.turn?.credential || '';
+    const clean = sanitizeTurn({
+      urls: input.urls,
+      username: input.username,
+      credential,
+    });
+    if (!clean) {
+      return { error: 'Укажи адрес turn:/turns:, логин и пароль.', device: info() };
+    }
+    state.turn = clean;
+    save();
+    return { device: info() };
+  }
+
+  function turnIce() {
+    if (!state.turn) return [];
+    const expanded = [];
+    for (const u of state.turn.urls) {
+      if (!expanded.includes(u)) expanded.push(u);
+      if (/^turn:/i.test(u) && !/\?transport=/i.test(u)) {
+        const tcp = u + '?transport=tcp';
+        if (!expanded.includes(tcp)) expanded.push(tcp);
+      }
+    }
+    return [
+      {
+        urls: expanded,
+        username: state.turn.username,
+        credential: state.turn.credential,
+      },
+    ];
+  }
+
   return {
     info,
     regenerateId,
@@ -316,6 +393,8 @@ function open(storageDir) {
     untrustPeer,
     saveContact,
     removeContact,
+    setTurn,
+    turnIce,
   };
 }
 

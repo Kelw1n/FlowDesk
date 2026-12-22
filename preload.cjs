@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('desk', {
   contactSave: (entry) => ipcRenderer.invoke('contactSave', entry),
   contactDelete: (id) => ipcRenderer.invoke('contactDelete', id),
   untrustPeer: (key) => ipcRenderer.invoke('untrustPeer', key),
+  setTurn: (turn) => ipcRenderer.invoke('setTurn', turn),
   theme: (mode) => ipcRenderer.send('theme', mode),
   fullscreen: () => ipcRenderer.send('fullscreen'),
   signal: (m) => ipcRenderer.send('signal', m),

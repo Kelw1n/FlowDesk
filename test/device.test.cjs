@@ -71,3 +71,41 @@ test('saved contacts sort favorites first and preserve custom names on touchOnly
     false,
   );
 });
+
+test('custom TURN validates URLs, expands TCP transport, hides credential and clears cleanly', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowdesk-turn-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = open(dir);
+  assert.equal(store.info().turn, null);
+  assert.deepEqual(store.turnIce(), []);
+  assert.ok(store.setTurn({ urls: 'https://bad.example', username: 'u', credential: 'p' }).error);
+  const saved = store.setTurn({
+    urls: 'relay1.expressturn.com:3478, turns:turn.example.com:443?transport=tcp',
+    username: 'user1',
+    credential: 'secret-pass',
+  });
+  assert.equal(saved.error, undefined);
+  assert.equal(saved.device.turn.configured, true);
+  assert.equal('credential' in saved.device.turn, false);
+  assert.deepEqual(store.turnIce(), [
+    {
+      urls: [
+        'turn:relay1.expressturn.com:3478',
+        'turn:relay1.expressturn.com:3478?transport=tcp',
+        'turns:turn.example.com:443?transport=tcp',
+      ],
+      username: 'user1',
+      credential: 'secret-pass',
+    },
+  ]);
+  const updated = store.setTurn({
+    urls: 'turn:relay2.expressturn.com:3478',
+    username: 'user2',
+    credential: '',
+  });
+  assert.equal(updated.device.turn.username, 'user2');
+  assert.equal(store.turnIce()[0].credential, 'secret-pass');
+  const cleared = store.setTurn({ clear: true });
+  assert.equal(cleared.device.turn, null);
+  assert.deepEqual(store.turnIce(), []);
+});

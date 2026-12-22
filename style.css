@@ -1954,3 +1954,25 @@ dd {
     display: none;
   }
 }
+.turnFields {
+  display: grid;
+  gap: 8px;
+}
+.turnCreds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.turnActions {
+  display: flex;
+  gap: 8px;
+}
+#saveTurn,
+#clearTurn {
+  width: auto;
+  height: 36px;
+  flex: none;
+}
+#turnStatus.on {
+  color: var(--good);
+}

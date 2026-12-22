@@ -753,6 +753,17 @@ function renderDevice(info = deviceInfo) {
   );
   const trusted = Array.isArray(info.trusted) ? info.trusted : [];
   $('trustedEmpty').hidden = !!trusted.length;
+  const turn = info.turn && info.turn.configured ? info.turn : null;
+  if (document.activeElement !== $('turnUrls'))
+    $('turnUrls').value = turn ? turn.urls.join(', ') : '';
+  if (document.activeElement !== $('turnUser')) $('turnUser').value = turn ? turn.username : '';
+  $('turnPass').placeholder = turn ? 'Пароль сохранён (оставь пустым)' : 'Пароль';
+  $('clearTurn').hidden = !turn;
+  $('turnStatus').classList.toggle('on', !!turn);
+  $('turnStatus').classList.toggle('error', false);
+  $('turnStatus').textContent = turn
+    ? 'TURN подключён · ' + turn.urls.join(', ')
+    : 'Бесплатные TURN без карты: ExpressTURN или Metered.ca. Достаточно указать на одном ПК — соединение заработает в обе стороны даже через VPN.';
   $('trustedList').replaceChildren(
     ...trusted.map((t) => {
       const row = makeEl('div', 'deviceRow');
@@ -893,6 +904,31 @@ $('renameSave').onclick = async () => {
   if (res?.device) renderDevice(res.device);
   renamingContactId = '';
   $('renameDialog').close?.();
+};
+$('saveTurn').onclick = async () => {
+  const res = await api.setTurn?.({
+    urls: $('turnUrls').value,
+    username: $('turnUser').value,
+    credential: $('turnPass').value,
+  });
+  if (!res) return;
+  if (res.error) {
+    $('turnStatus').classList.toggle('on', false);
+    $('turnStatus').classList.toggle('error', true);
+    $('turnStatus').textContent = res.error;
+    return;
+  }
+  $('turnPass').value = '';
+  if (res.device) renderDevice(res.device);
+  showToast('TURN-сервер сохранён');
+};
+$('clearTurn').onclick = async () => {
+  const res = await api.setTurn?.({ clear: true });
+  $('turnUrls').value = '';
+  $('turnUser').value = '';
+  $('turnPass').value = '';
+  if (res?.device) renderDevice(res.device);
+  showToast('TURN-сервер удалён');
 };
 async function syncHostPermissions() {
   if (role !== 'host' || !live) return;
@@ -2692,8 +2728,8 @@ setInterval(() => {
           old.close();
         }
         begin = now;
-        msg(relayOnly ? 'Переключаюсь на Cloudflare TURN…' : 'Пробую другой маршрут…');
-        request(true, relayOnly);
+        msg(relayOnly ? 'Переключаюсь на TURN-релей…' : 'Пробую другой маршрут…');
+        request(true, true);
         return;
       }
       if (now - begin > 22000 || pc?.connectionState === 'failed') {
@@ -2703,9 +2739,9 @@ setInterval(() => {
         end(
           hasPublic
             ? turnAvailable
-              ? 'D02 · Не удалось установить видео даже через TURN. Проверь фаервол или попробуй другую сеть.'
-              : 'D02 · ID найден, но строгий NAT или VPN блокирует прямое видео (TURN на сервере не включён). Отключи VPN или настрой Cloudflare TURN на Railway.'
-            : 'D01 · Сеть блокирует STUN (VPN, фаервол или строгий NAT). Отключи VPN или попробуй Tailscale / WSS с TURN.',
+              ? 'D02 · Не удалось установить видео даже через TURN. Проверь логин/пароль TURN или попробуй другую сеть.'
+              : 'D02 · ID найден, но строгий NAT или VPN блокирует прямое видео. Укажи бесплатный TURN (ExpressTURN / Metered.ca) в разделе «Устройства».'
+            : 'D01 · Сеть блокирует STUN (VPN, фаервол или строгий NAT). Отключи VPN или укажи TURN в разделе «Устройства».',
         );
       }
       return;

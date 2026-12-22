@@ -809,6 +809,47 @@
         </p>
       </section>
       <section class="devSection">
+        <h3>TURN-сервер (обход VPN и строгого NAT)</h3>
+        <div class="turnFields">
+          <input
+            id="turnUrls"
+            type="text"
+            maxlength="400"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Адрес TURN-сервера"
+            placeholder="turn:relay1.expressturn.com:3478"
+          />
+          <div class="turnCreds">
+            <input
+              id="turnUser"
+              type="text"
+              maxlength="256"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Логин TURN"
+              placeholder="Логин"
+            />
+            <input
+              id="turnPass"
+              type="password"
+              maxlength="256"
+              autocomplete="off"
+              aria-label="Пароль TURN"
+              placeholder="Пароль"
+            />
+          </div>
+          <div class="turnActions">
+            <button id="saveTurn" class="secondary" type="button">Сохранить TURN</button>
+            <button id="clearTurn" class="danger" type="button" hidden>Удалить</button>
+          </div>
+        </div>
+        <p id="turnStatus" class="devHint">
+          Бесплатные TURN без карты: ExpressTURN или Metered.ca. Достаточно указать на одном ПК —
+          соединение заработает в обе стороны даже через VPN.
+        </p>
+      </section>
+      <section class="devSection">
         <h3>Параметры приложения</h3>
         <div class="appPrefs">
           <label class="switch"

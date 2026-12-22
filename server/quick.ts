@@ -1,4 +1,4 @@
-// Railway Bun function. Ephemeral signaling plus optional Cloudflare TURN credentials.
+// Railway Bun function. Ephemeral signaling plus optional TURN credentials (Cloudflare, API URL, or static).
 type Role = 'host' | 'view';
 type Client = import('bun').ServerWebSocket<{
   ip: string;
@@ -13,28 +13,72 @@ type Room = { host?: Client; view?: Client; tag?: string };
 type IceServer = { urls: string[]; username: string; credential: string };
 const turnKeyId = process.env.TURN_KEY_ID || '';
 const turnToken = process.env.TURN_KEY_API_TOKEN || '';
+const turnApiUrl = process.env.TURN_API_URL || '';
+const turnUrlsRaw = process.env.TURN_URLS || '';
+const turnUsername = process.env.TURN_USERNAME || '';
+const turnCredential = process.env.TURN_CREDENTIAL || '';
 const turnTtl = Math.min(86400, Math.max(600, Number(process.env.TURN_TTL) || 14400));
-const turnEnabled = /^[a-zA-Z0-9_-]{1,128}$/.test(turnKeyId) && !!turnToken;
+const cfTurnEnabled = /^[a-zA-Z0-9_-]{1,128}$/.test(turnKeyId) && !!turnToken;
+const apiTurnEnabled = turnApiUrl.startsWith('https://');
+const staticTurnUrls = turnUrlsRaw
+  .split(/[\s,]+/)
+  .map((s) => s.trim())
+  .filter((s) => /^turns?:[a-z0-9.-]+(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?$/i.test(s));
+const staticTurnEnabled = staticTurnUrls.length > 0 && !!turnUsername && !!turnCredential;
+const turnMode = cfTurnEnabled
+  ? 'cloudflare'
+  : apiTurnEnabled
+    ? 'api'
+    : staticTurnEnabled
+      ? 'static'
+      : '0';
+const turnEnabled = turnMode !== '0';
+function expandTurnUrls(urls: string[]): string[] {
+  const out: string[] = [];
+  for (const u of urls) {
+    if (!out.includes(u)) out.push(u);
+    if (/^turn:/i.test(u) && !/\?transport=/i.test(u)) {
+      const tcp = u + '?transport=tcp';
+      if (!out.includes(tcp)) out.push(tcp);
+    }
+  }
+  return out;
+}
 async function issueTurnIce(): Promise<IceServer[]> {
   if (!turnEnabled) return [];
-  try {
-    const res = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${turnKeyId}/credentials/generate-ice-servers`,
+  if (staticTurnEnabled && !cfTurnEnabled && !apiTurnEnabled) {
+    return [
       {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(4500),
-        headers: { Authorization: `Bearer ${turnToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ttl: turnTtl }),
+        urls: expandTurnUrls(staticTurnUrls),
+        username: turnUsername,
+        credential: turnCredential,
       },
-    );
+    ];
+  }
+  try {
+    const res = cfTurnEnabled
+      ? await fetch(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${turnKeyId}/credentials/generate-ice-servers`,
+          {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(4500),
+            headers: { Authorization: `Bearer ${turnToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ttl: turnTtl }),
+          },
+        )
+      : await fetch(turnApiUrl, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(4500),
+        });
     if (!res.ok) throw Error('TURN HTTP ' + res.status);
-    const data = (await res.json()) as { iceServers?: unknown };
-    const rawServers = Array.isArray(data?.iceServers)
-      ? data.iceServers
-      : data?.iceServers
-        ? [data.iceServers]
+    const data = (await res.json()) as unknown;
+    const rawList = Array.isArray(data)
+      ? data
+      : data && typeof data === 'object' && 'iceServers' in data
+        ? (data as { iceServers?: unknown }).iceServers
         : [];
+    const rawServers = Array.isArray(rawList) ? rawList : rawList ? [rawList] : [];
     if (!rawServers.length) return [];
     const list: IceServer[] = [];
     for (const entry of rawServers as Array<Record<string, unknown>>) {
@@ -48,12 +92,21 @@ async function issueTurnIce(): Promise<IceServer[]> {
         continue;
       const urls = ([] as unknown[])
         .concat(entry.urls)
-        .filter(
-          (u): u is string =>
-            typeof u === 'string' &&
-            /^turns?:turn\.cloudflare\.com:(3478|5349|443|80|53)\?transport=(tcp|udp)$/.test(u),
-        );
-      if (urls.length) list.push({ urls, username: entry.username, credential: entry.credential });
+        .filter((u): u is string => {
+          if (typeof u !== 'string') return false;
+          if (cfTurnEnabled)
+            return /^turns?:turn\.cloudflare\.com:(3478|5349|443|80|53)\?transport=(tcp|udp)$/.test(
+              u,
+            );
+          return /^turns?:[a-z0-9.-]+(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?$/i.test(u);
+        });
+      if (urls.length) {
+        list.push({
+          urls: cfTurnEnabled ? urls : expandTurnUrls(urls),
+          username: entry.username,
+          credential: entry.credential,
+        });
+      }
     }
     return list;
   } catch (err) {
@@ -88,7 +141,7 @@ const server = Bun.serve<Client['data']>({
   fetch(req, server) {
     const path = new URL(req.url).pathname;
     if (path === '/health')
-      return new Response('ok', { headers: { 'x-flowdesk-turn': turnEnabled ? '1' : '0' } });
+      return new Response('ok', { headers: { 'x-flowdesk-turn': turnMode } });
     if (
       path !== '/' ||
       req.headers.has('origin') ||

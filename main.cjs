@@ -152,6 +152,11 @@ function getDevice() {
   }
   return null;
 }
+function mergeIce(base = []) {
+  const custom = getDevice()?.turnIce?.() || [];
+  const list = Array.isArray(base) ? base : [];
+  return custom.length ? [...custom, ...list] : list;
+}
 let win,
   tray,
   trayIcon = null,
@@ -532,12 +537,12 @@ function directStart(s, o) {
   s.manual = true;
   const params = {
     control: s.control,
-    ice: [
+    ice: mergeIce([
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.cloudflare.com:443' },
-    ],
+    ]),
   };
   if (s.role === 'host') {
     s.id = exchange.newId();
@@ -646,7 +651,7 @@ async function request(s, msg) {
   grace(s);
   setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
   post('capture', {
-    ice: s.ice,
+    ice: mergeIce(s.ice),
     control: s.control,
     mode: msg.mode,
     relay: msg.relay === true,
@@ -733,7 +738,7 @@ function bindLinkEvents(s, link, target) {
       if (s.quick) link.pinned = link.remoteKey;
       const proof = s.quick && !target ? getDevice()?.signProof(s.secret, link.check) : null;
       post('paired', {
-        ice,
+        ice: mergeIce(ice),
         check: s.quick ? link.check : null,
         signalOnly: s.quick && !target,
         proof,
@@ -1223,6 +1228,11 @@ ipcMain.handle('untrustPeer', (e, key) => {
   if (!valid(e)) return null;
   const store = getDevice();
   return store ? { device: store.untrustPeer(key) } : null;
+});
+ipcMain.handle('setTurn', (e, turn) => {
+  if (!valid(e)) return null;
+  const store = getDevice();
+  return store ? store.setTurn(turn) : null;
 });
 // Return only the expected FlowDesk code. Never expose a general clipboard reader.
 ipcMain.handle('pasteCode', async (e, field) => {
