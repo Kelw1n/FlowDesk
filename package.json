@@ -1,13 +1,14 @@
 {
   "name": "flowdesk",
   "productName": "FlowDesk",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "private": true,
   "description": "Windows desktop assistance via WebRTC",
   "main": "boot.cjs",
   "scripts": {
     "test": "node --test test/*.test.cjs",
     "server": "node server/index.cjs",
+    "id-server": "node server/quick.cjs",
     "start": "electron ."
   },
   "dependencies": {

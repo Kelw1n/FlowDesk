@@ -176,6 +176,7 @@ function renderer(preferences = {}) {
         contactDelete: async () => null,
         untrustPeer: async () => null,
         setTurn: async () => null,
+        setIdServer: async () => null,
         on() {},
         init: () => new Promise(() => {}),
       },

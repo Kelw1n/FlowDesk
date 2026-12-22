@@ -5,12 +5,14 @@ type Client = import('bun').ServerWebSocket<{
   role?: Role;
   id?: string;
   since: number;
+  windowStart: number;
   count: number;
   budget: number;
   alive: boolean;
 }>;
 type Room = { host?: Client; view?: Client; tag?: string };
 type IceServer = { urls: string[]; username: string; credential: string };
+const relayFallback = process.env.RELAY_FALLBACK === '1';
 const turnKeyId = process.env.TURN_KEY_ID || '';
 const turnToken = process.env.TURN_KEY_API_TOKEN || '';
 const turnApiUrl = process.env.TURN_API_URL || '';
@@ -141,7 +143,12 @@ const server = Bun.serve<Client['data']>({
   fetch(req, server) {
     const path = new URL(req.url).pathname;
     if (path === '/health')
-      return new Response('ok', { headers: { 'x-flowdesk-turn': turnMode } });
+      return new Response('ok', {
+        headers: {
+          'x-flowdesk-turn': turnMode,
+          'x-flowdesk-relay': relayFallback ? '1' : '0',
+        },
+      });
     if (
       path !== '/' ||
       req.headers.has('origin') ||
@@ -155,7 +162,7 @@ const server = Bun.serve<Client['data']>({
     attempts.set(ip, hits + 1);
     if (
       !server.upgrade(req, {
-        data: { ip, since: Date.now(), count: 0, budget: 512 * 1024, alive: true },
+        data: { ip, since: Date.now(), windowStart: 0, count: 0, budget: 512 * 1024, alive: true },
       })
     )
       return new Response('', { status: 400 });
@@ -173,8 +180,17 @@ const server = Bun.serve<Client['data']>({
     },
     message(ws, raw) {
       const d = ws.data;
-      if (typeof raw !== 'string' || (d.budget -= Buffer.byteLength(raw)) < 0 || ++d.count > 750)
+      if (typeof raw !== 'string') return reject(ws);
+      if (relayFallback) {
+        const now = Date.now();
+        if (now - d.windowStart >= 1000) {
+          d.windowStart = now;
+          d.count = 0;
+        }
+        if (++d.count > 150) return reject(ws);
+      } else if ((d.budget -= Buffer.byteLength(raw)) < 0 || ++d.count > 750) {
         return reject(ws);
+      }
       let m;
       try {
         m = JSON.parse(raw);
@@ -198,7 +214,7 @@ const server = Bun.serve<Client['data']>({
         d.id = m.id;
         room[role] = ws;
         rooms.set(m.id, room);
-        send(ws, { t: 'ready' });
+        send(ws, { t: 'ready', relay: relayFallback });
         if (room.host && room.view) {
           const tag = (room.tag = crypto.randomUUID().replaceAll('-', ''));
           const peers: [Client, Client] = [room.host, room.view];

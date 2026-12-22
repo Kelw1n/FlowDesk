@@ -89,7 +89,7 @@ class Link extends EventEmitter {
     const WebSocket = require('./deps.cjs')('ws');
     const ws = (this.ws = new WebSocket(this.url, {
       ...(this.local ? { agent: false, family: 4 } : {}),
-      handshakeTimeout: this.quick && !this.local ? 15000 : 6500,
+      handshakeTimeout: this.quick && !this.local ? 25000 : 6500,
       perMessageDeflate: false,
       maxPayload: 65536,
     }));
@@ -152,7 +152,8 @@ class Link extends EventEmitter {
         if (m.t === 'ready') {
           this.established = true;
           this.tries = 0;
-          this.emit('ready');
+          this.relay = m.relay === true;
+          this.emit('ready', this.relay);
           return;
         }
         if (m.t === 'left') {

@@ -249,3 +249,71 @@ test(
     assert.equal(message.includes(secret), false);
   },
 );
+test(
+  'quick.cjs serves health headers, expands TURN TCP, advertises relay and forwards backup',
+  { timeout: 10000 },
+  async (t) => {
+    const { startQuickServer } = require('../server/quick.cjs');
+    const server = await startQuickServer({
+      host: '127.0.0.1',
+      port: 0,
+      relayFallback: true,
+      staticTurn: {
+        urls: ['turn:relay1.expressturn.com:3478'],
+        username: 'u',
+        credential: 'p',
+      },
+    });
+    const base = 'http://127.0.0.1:' + server.port;
+    const url = 'ws://127.0.0.1:' + server.port;
+    const secret = '655949762';
+    const host = new Link({ role: 'host', quick: true, url, secret });
+    const view = new Link({ role: 'view', quick: true, url, secret });
+    t.after(() => {
+      host.close();
+      view.close();
+      server.close();
+    });
+    const health = await fetch(base + '/health');
+    assert.equal(health.status, 200);
+    assert.equal(await health.text(), 'ok');
+    assert.equal(health.headers.get('x-flowdesk-relay'), '1');
+    assert.equal(health.headers.get('x-flowdesk-turn'), 'static');
+
+    const rawId = roomId('raw-turn-check');
+    const rawHost = new WebSocket(url);
+    const rawView = new WebSocket(url);
+    t.after(() => {
+      rawHost.terminate();
+      rawView.terminate();
+    });
+    await Promise.all([once(rawHost, 'open'), once(rawView, 'open')]);
+    const hostMsgs = [];
+    rawHost.on('message', (d) => hostMsgs.push(JSON.parse(d.toString())));
+    const hostReady = once(rawHost, 'message');
+    rawHost.send(JSON.stringify({ role: 'host', id: rawId }));
+    assert.deepEqual(JSON.parse((await hostReady)[0].toString()), { t: 'ready', relay: true });
+    const rawPair = new Promise((resolve) => {
+      rawHost.on('message', (d) => {
+        const msg = JSON.parse(d.toString());
+        if (msg.t === 'pair') resolve(msg);
+      });
+    });
+    rawView.send(JSON.stringify({ role: 'view', id: rawId }));
+    const pairMsg = await rawPair;
+    assert.ok(pairMsg.ice[0].urls.includes('turn:relay1.expressturn.com:3478?transport=tcp'));
+    assert.equal(pairMsg.ice[0].username, 'u');
+    assert.equal(pairMsg.ice[0].credential, 'p');
+
+    host.connect();
+    await once(host, 'ready');
+    assert.equal(host.relay, true);
+    const paired = Promise.all([once(host, 'pair'), once(view, 'pair')]);
+    view.connect();
+    await paired;
+    assert.equal(view.relay, true);
+    const forwarded = once(host, 'data');
+    view.send({ t: 'backup', sid: '1' });
+    assert.deepEqual((await forwarded)[0], { t: 'backup', sid: '1' });
+  },
+);

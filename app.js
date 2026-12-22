@@ -753,6 +753,13 @@ function renderDevice(info = deviceInfo) {
   );
   const trusted = Array.isArray(info.trusted) ? info.trusted : [];
   $('trustedEmpty').hidden = !!trusted.length;
+  const idServer = typeof info.idServer === 'string' ? info.idServer : '';
+  if (document.activeElement !== $('idServerUrl')) $('idServerUrl').value = idServer;
+  $('idServerStatus').classList.toggle('on', !!idServer);
+  $('idServerStatus').classList.toggle('error', false);
+  $('idServerStatus').textContent = idServer
+    ? 'Свой сервер ID · ' + idServer
+    : 'Стандартный сервер ID не поддерживает видео-релей. Укажи свой бесплатный сервер на Render.com — заработает WSS-релей в обе стороны.';
   const turn = info.turn && info.turn.configured ? info.turn : null;
   if (document.activeElement !== $('turnUrls'))
     $('turnUrls').value = turn ? turn.urls.join(', ') : '';
@@ -904,6 +911,21 @@ $('renameSave').onclick = async () => {
   if (res?.device) renderDevice(res.device);
   renamingContactId = '';
   $('renameDialog').close?.();
+};
+$('saveIdServer').onclick = async () => {
+  const res = await api.setIdServer?.($('idServerUrl').value);
+  if (!res) return;
+  if (res.error) {
+    $('idServerStatus').classList.toggle('on', false);
+    $('idServerStatus').classList.toggle('error', true);
+    $('idServerStatus').textContent = res.error;
+    return;
+  }
+  if (res.device) renderDevice(res.device);
+  showToast(res.device?.idServer ? 'Сервер ID сохранён' : 'Включён стандартный сервер ID');
+};
+$('idServerUrl').onkeydown = (e) => {
+  if (e.key === 'Enter') $('saveIdServer').click();
 };
 $('saveTurn').onclick = async () => {
   const res = await api.setTurn?.({
@@ -1589,7 +1611,7 @@ api.on((m) => {
     }
     role = 'host';
     quickMode = true;
-    signalOnly = true;
+    signalOnly = m.signalOnly !== false;
     manual = false;
     control = m.control === true;
     audioEnabled = m.audio === true;
@@ -1780,6 +1802,7 @@ api.on((m) => {
   if (m.t === 'paired' && role === 'view') {
     ice = m.ice;
     peerProof = m.proof || null;
+    if (typeof m.signalOnly === 'boolean') signalOnly = m.signalOnly;
     if (!live && !started) {
       msg('Жду разрешения…');
       $('detail').textContent = 'Назови этот номер владельцу компьютера';
@@ -1793,6 +1816,7 @@ api.on((m) => {
     $('verify').textContent = '';
     requestedProfile = profile(m.mode);
     ice = m.ice;
+    if (typeof m.signalOnly === 'boolean') signalOnly = m.signalOnly;
     control = m.control;
     paused = m.paused;
     audioEnabled = m.audio === true;

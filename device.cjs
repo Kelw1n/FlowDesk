@@ -14,6 +14,21 @@ const {
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 const SIG_RE = /^[A-Za-z0-9_-]{80,100}$/;
 const TURN_URL_RE = /^turns?:[a-z0-9.-]+(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?$/i;
+const ID_SERVER_RE = /^wss:\/\/[a-z0-9.-]+(?::\d{1,5})?\/?$/i;
+
+function sanitizeIdServer(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 200 || !ID_SERVER_RE.test(trimmed)) return '';
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'wss:' || u.username || u.password || u.search || u.hash || u.pathname !== '/')
+      return '';
+    return u.origin;
+  } catch {
+    return '';
+  }
+}
 
 function sanitizeTurn(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -158,6 +173,7 @@ function sanitizeState(raw) {
     trusted,
     contacts: sortContacts([...contactMap.values()]),
     turn: sanitizeTurn(src.turn),
+    idServer: sanitizeIdServer(src.idServer),
   };
 }
 
@@ -208,6 +224,7 @@ function open(storageDir) {
       turn: state.turn
         ? { urls: [...state.turn.urls], username: state.turn.username, configured: true }
         : null,
+      idServer: state.idServer || '',
     };
   }
 
@@ -382,6 +399,22 @@ function open(storageDir) {
     ];
   }
 
+  function setIdServer(url) {
+    const raw = typeof url === 'string' ? url.trim() : '';
+    if (!raw) {
+      state.idServer = '';
+      save();
+      return { device: info() };
+    }
+    const clean = sanitizeIdServer(raw);
+    if (!clean) {
+      return { error: 'Нужен адрес вида wss://example.onrender.com', device: info() };
+    }
+    state.idServer = clean;
+    save();
+    return { device: info() };
+  }
+
   return {
     info,
     regenerateId,
@@ -395,6 +428,7 @@ function open(storageDir) {
     removeContact,
     setTurn,
     turnIce,
+    setIdServer,
   };
 }
 

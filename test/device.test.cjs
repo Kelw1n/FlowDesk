@@ -109,3 +109,26 @@ test('custom TURN validates URLs, expands TCP transport, hides credential and cl
   assert.equal(cleared.device.turn, null);
   assert.deepEqual(store.turnIce(), []);
 });
+
+test('custom ID server accepts WSS origin, rejects insecure or path URLs, and clears to empty', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowdesk-idserver-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = open(dir);
+  assert.equal(store.info().idServer, '');
+  const ok = store.setIdServer('wss://my-flowdesk.onrender.com/');
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.device.idServer, 'wss://my-flowdesk.onrender.com');
+  assert.equal(open(dir).info().idServer, 'wss://my-flowdesk.onrender.com');
+  for (const bad of [
+    'ws://my-flowdesk.onrender.com',
+    'https://my-flowdesk.onrender.com',
+    'wss://my-flowdesk.onrender.com/sub',
+    'wss://user:pass@my-flowdesk.onrender.com',
+  ]) {
+    assert.ok(store.setIdServer(bad).error, bad);
+  }
+  const cleared = store.setIdServer('');
+  assert.equal(cleared.error, undefined);
+  assert.equal(cleared.device.idServer, '');
+  assert.equal(open(dir).info().idServer, '');
+});

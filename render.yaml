@@ -1,11 +1,11 @@
 services:
   - type: web
-    name: flowdesk-signal
+    name: flowdesk-id
     runtime: node
     plan: free
     region: frankfurt
     buildCommand: npm ci --omit=dev --ignore-scripts --no-fund --no-audit
-    startCommand: npm run server
+    startCommand: npm run id-server
     healthCheckPath: /health
     autoDeployTrigger: "off"
     envVars:
@@ -13,5 +13,5 @@ services:
         value: "24"
       - key: BIND
         value: "0.0.0.0"
-      - key: ADMIN_KEY
-        generateValue: true
+      - key: RELAY_FALLBACK
+        value: "1"

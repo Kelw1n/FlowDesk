@@ -1954,6 +1954,19 @@ dd {
     display: none;
   }
 }
+.idServerBox {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--border);
+}
+#saveIdServer {
+  width: auto;
+  height: 38px;
+  flex: none;
+}
+#idServerStatus.on {
+  color: var(--good);
+}
 .turnFields {
   display: grid;
   gap: 8px;

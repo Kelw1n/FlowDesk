@@ -809,7 +809,25 @@
         </p>
       </section>
       <section class="devSection">
-        <h3>TURN-сервер (обход VPN и строгого NAT)</h3>
+        <h3>Сервер ID и TURN (обход VPN и NAT)</h3>
+        <div class="idServerBox">
+          <div class="devNameRow">
+            <input
+              id="idServerUrl"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Адрес сервера ID"
+              placeholder="Свой сервер ID (wss://...onrender.com, опционально)"
+            />
+            <button id="saveIdServer" class="secondary" type="button">Сохранить</button>
+          </div>
+          <p id="idServerStatus" class="devHint">
+            Стандартный сервер ID не поддерживает видео-релей. Укажи свой бесплатный сервер на
+            Render.com — заработает WSS-релей в обе стороны.
+          </p>
+        </div>
         <div class="turnFields">
           <input
             id="turnUrls"

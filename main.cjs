@@ -655,6 +655,7 @@ async function request(s, msg) {
     control: s.control,
     mode: msg.mode,
     relay: msg.relay === true,
+    signalOnly: s.quick && !s.link?.local && !s.link?.relay,
     paused: !!s.paused,
     audio: !!s.audio,
     clipboard: !!s.clipboard,
@@ -740,7 +741,7 @@ function bindLinkEvents(s, link, target) {
       post('paired', {
         ice: mergeIce(ice),
         check: s.quick ? link.check : null,
-        signalOnly: s.quick && !target,
+        signalOnly: s.quick && !target && !link.relay,
         proof,
       });
     }
@@ -753,10 +754,14 @@ function bindLinkEvents(s, link, target) {
       return void request(s, msg).catch(() => stop('Не удалось подтвердить доступ'));
     if (s.role === 'view' && msg.t === 'deny') return stop('Подключение отклонено', false);
     if (s.role === 'host' && (!s.allowed || !s.bound)) return;
-    if (s.quick && !target && ['backup', 'chunk', 'ack', 'action'].includes(msg.t)) return;
+    if (s.quick && !target && !link.relay && ['backup', 'chunk', 'ack', 'action'].includes(msg.t))
+      return;
     if (['offer', 'answer', 'ice', 'synced', 'backup', 'chunk', 'ack', 'action'].includes(msg.t))
       post('signal', { msg });
   });
+}
+function quickEndpoint() {
+  return getDevice()?.info()?.idServer || quick.endpoint;
 }
 function stopStandby() {
   clearTimeout(standbyRetry);
@@ -776,7 +781,7 @@ function startStandby() {
   }
   const info = getDevice()?.info();
   if (!info?.id) return;
-  if (standby && standby.secret === info.id) {
+  if (standby && standby.secret === info.id && standby.url === quickEndpoint()) {
     post('standby', { state: standby.online ? 'online' : 'connecting' });
     return;
   }
@@ -788,7 +793,7 @@ function startStandby() {
     standby: true,
     online: false,
     epoch: 0,
-    url: quick.endpoint,
+    url: quickEndpoint(),
     secret: info.id,
     invite: info.id,
   });
@@ -860,6 +865,7 @@ function startStandby() {
       audio: st.audio,
       clipboard: st.clipboard,
       displayId: st.displayId,
+      signalOnly: !link.relay,
     });
     void request(st, msg).catch(() => stop('Не удалось подтвердить доступ'));
   });
@@ -936,7 +942,7 @@ async function start(o) {
       }
       s.secret = token();
       if (o.network === 'id') {
-        s.url = quick.endpoint;
+        s.url = quickEndpoint();
         s.permanent = o.ephemeral !== true;
         const store = s.permanent ? getDevice() : null;
         s.secret = store ? store.info().id : quick.internetId();
@@ -974,6 +980,7 @@ async function start(o) {
     } else if (o.role === 'view') {
       if (o.invite.startsWith('FD2.')) return directStart(s, o);
       Object.assign(s, /^[0-9 -]+$/.test(o.invite) ? quick.parseId(o.invite) : parseInvite(o.invite));
+      if (s.quick && s.url === quick.endpoint) s.url = quickEndpoint();
       s.deadline = setTimeout(() => {
         if (active === s && !s.live) stop('Нет соединения. Проверь приглашение и сеть');
       }, 90000);
@@ -1234,6 +1241,18 @@ ipcMain.handle('setTurn', (e, turn) => {
   const store = getDevice();
   return store ? store.setTurn(turn) : null;
 });
+ipcMain.handle('setIdServer', (e, url) => {
+  if (!valid(e)) return null;
+  const store = getDevice();
+  if (!store) return null;
+  const prev = store.info().idServer || '';
+  const res = store.setIdServer(url);
+  if (!res.error && (res.device?.idServer || '') !== prev && !active && hostPrefs.acceptIncoming) {
+    stopStandby();
+    startStandby();
+  }
+  return res;
+});
 // Return only the expected FlowDesk code. Never expose a general clipboard reader.
 ipcMain.handle('pasteCode', async (e, field) => {
   if (!valid(e) || !win.isFocused()) return '';
@@ -1313,7 +1332,8 @@ ipcMain.on('signal', (e, m) => {
     !['request', 'offer', 'answer', 'ice', 'backup', 'chunk', 'ack', 'action'].includes(m?.t)
   )
     return;
-  if (s.quick && s.url === quick.endpoint && ['backup', 'chunk', 'ack', 'action'].includes(m.t)) return;
+  if (s.quick && !s.link?.local && !s.link?.relay && ['backup', 'chunk', 'ack', 'action'].includes(m.t))
+    return;
   if (s.role === 'view' || (s.allowed && s.bound)) s.link.send(m);
 });
 const files = require('./files.cjs');

@@ -168,8 +168,8 @@ jobs:
           git -C "$feed" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Signed FlowDesk update $TAG"
           git -C "$feed" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/ota-$TAG"
           notes=$(printf '%s\n' \
-            "- Встроенная настройка собственного TURN-сервера в разделе «Устройства» (работают бесплатные сервисы без карты: ExpressTURN, Metered.ca)" \
-            "- Автоматическое добавление TCP-транспорта (?transport=tcp) для стабильной работы через VPN (happ-xray, v2ray и др.)" \
-            "- Сервер server/quick.ts теперь поддерживает 3 режима TURN: Cloudflare, API URL (TURN_API_URL) и статический TURN (TURN_URLS / TURN_USERNAME / TURN_CREDENTIAL)" \
-            "- Повтор соединения всегда запрашивает relay-режим на хосте, чтобы сработал TURN даже если он указан только на одном ПК")
+            "- Новый бесплатный сервер ID + TURN + WSS-релей на чистом Node.js 24 (server/quick.cjs) с деплоем в 1 клик на Render.com без карты" \
+            "- Автоматический переход на зашифрованный WSS-443 видео-релей, если сервер ID сообщает relay: true (работает через VPN, ТСПУ и строгий NAT без настройки TURN)" \
+            "- В разделе «Устройства» добавлено поле для своего адреса сервера ID (wss://...onrender.com)" \
+            "- Увеличен таймаут рукопожатия до 25 с для пробуждения бесплатных серверов Render.com")
           gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "$notes"
