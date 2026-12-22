@@ -155,7 +155,8 @@ input[type='checkbox']:focus-visible {
 }
 #home {
   display: grid;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   grid-template-columns: clamp(265px, 33vw, 390px) minmax(0, 1fr);
 }
 #rail {
@@ -196,17 +197,10 @@ header,
   height: 32px;
   width: 32px;
 }
-.headerActions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-#theme,
-#toTray {
+#theme {
   border-radius: 50%;
 }
 #theme:hover,
-#toTray:hover,
 #tools button:hover {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
@@ -318,6 +312,9 @@ h1 {
 }
 #workspace {
   width: min(100%, 760px);
+  height: 100vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -325,7 +322,7 @@ h1 {
 }
 main {
   margin: auto 0;
-  padding: clamp(30px, 6vh, 60px) 0;
+  padding: clamp(22px, 4vh, 44px) 0;
 }
 #start {
   display: grid;
@@ -1249,49 +1246,134 @@ dd {
   width: 28px;
   height: 28px;
 }
-#savedBar {
+/* AnyDesk-style recent & saved computer cards */
+.recent {
+  padding-top: clamp(20px, 3.6vh, 32px);
+  margin-top: clamp(20px, 3.6vh, 32px);
+  border-top: 1px solid var(--border);
+}
+.recentHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+#start #recentTitle {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.3px;
+  margin-bottom: 2px;
+}
+#recentHint {
+  font-size: 12px;
+}
+.pcGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 10px;
   margin-top: 12px;
 }
-.savedHead {
+.pcCard {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--sub);
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color 0.14s,
+    background 0.14s;
+}
+.pcCard:hover {
+  border-color: var(--edge);
+  background: var(--hover);
+}
+.pcCard.selected,
+.pcCard:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.pcTop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
-  color: var(--dim);
-  margin-bottom: 6px;
-}
-#savedList {
-  display: flex;
-  flex-wrap: wrap;
   gap: 6px;
 }
-.deviceChip {
+.pcBadge {
+  width: 30px;
   height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--sub);
-  font-size: 12px;
-  font-weight: 500;
-  gap: 6px;
-  max-width: 220px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: var(--accent);
 }
-.deviceChip .chipName {
+.pcBadge svg {
+  width: 17px;
+  height: 17px;
+}
+.pcActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+.pcCard:hover .pcActions,
+.pcCard.selected .pcActions,
+.pcCard:focus-within .pcActions {
+  opacity: 1;
+}
+.pcActions button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--dim);
+}
+.pcActions button svg {
+  width: 13px;
+  height: 13px;
+}
+.pcActions .fav.active {
+  color: var(--amber);
+}
+.pcName {
+  font-size: 13px;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.deviceChip .chipId {
-  color: var(--dim);
+.pcId {
   font:
-    500 11px Consolas,
+    500 12px Consolas,
+    'Cascadia Mono',
     monospace;
+  color: var(--dim);
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
 }
-.deviceChip svg {
-  width: 12px;
-  height: 12px;
-  color: var(--amber);
+.pcFoot {
+  font-size: 11px;
+  color: var(--dim);
+  transition: color 0.12s;
+}
+.pcCard:hover .pcFoot,
+.pcCard.selected .pcFoot {
+  color: var(--accent);
+}
+.emptyCards {
+  margin-top: 10px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--dim);
 }
 #displayRow {
   margin-top: 12px;

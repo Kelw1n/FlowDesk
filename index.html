@@ -85,7 +85,9 @@
         </symbol>
         <symbol id="enter" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
         <symbol id="trayIcon" viewBox="0 0 24 24">
-          <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 4v11m-4-4 4 4 4-4" />
+          <rect x="3" y="4" width="18" height="14" rx="2" />
+          <path d="M13 13h5v3h-5z" fill="currentColor" stroke="none" />
+          <path d="M8 9l4 4m0 0v-3m0 3H9" />
         </symbol>
         <symbol id="volOn" viewBox="0 0 24 24">
           <path d="M11 5 6 9H2v6h4l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7m3.2-10.2a9 9 0 0 1 0 13.4" />
@@ -130,24 +132,14 @@
           <div class="brand">
             <img width="36" height="36" alt="" src="assets/flowdesk.png" /> FlowDesk
           </div>
-          <div class="headerActions">
-            <button
-              id="toTray"
-              class="icon"
-              title="Свернуть в трей"
-              aria-label="Свернуть в трей"
-            >
-              <svg aria-hidden="true"><use href="#trayIcon" /></svg>
-            </button>
-            <button
-              id="theme"
-              class="icon"
-              title="Включить светлую тему"
-              aria-label="Включить светлую тему"
-            >
-              <svg><use id="themeSymbol" href="#sun" /></svg>
-            </button>
-          </div>
+          <button
+            id="theme"
+            class="icon"
+            title="Включить светлую тему"
+            aria-label="Включить светлую тему"
+          >
+            <svg><use id="themeSymbol" href="#sun" /></svg>
+          </button>
         </header>
         <div id="device">
           <svg id="machine" viewBox="0 0 320 258" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -301,6 +293,9 @@
           <button id="devicesBtn" title="Устройства и контакты">
             <svg aria-hidden="true"><use href="#usersIcon" /></svg> Устройства
           </button>
+          <button id="toTray" title="Свернуть программу в системный трей">
+            <svg aria-hidden="true"><use href="#trayIcon" /></svg> Свернуть в трей
+          </button>
           <button id="adminBtn" hidden title="Перезапустить от имени администратора">
             <svg aria-hidden="true"><use href="#shieldAdmin" /></svg> От администратора
           </button>
@@ -341,13 +336,6 @@
               </button>
             </div>
             <div id="inviteError" class="error" role="alert"></div>
-            <div id="savedBar" hidden>
-              <div class="savedHead">
-                <span>Мои устройства</span>
-                <button id="manageContacts" class="link">Управлять</button>
-              </div>
-              <div id="savedList"></div>
-            </div>
             <div class="qualityRow">
               <svg aria-hidden="true"><use href="#sliders" /></svg><label for="quality">Качество</label>
               <select id="quality" aria-describedby="qualityHint">
@@ -382,7 +370,8 @@
               </div>
             </div>
             <div id="manualHint" class="hint">
-              На обмен кодами есть 3 минуты. Вход нужно подтвердить.
+              Компьютер доступен по постоянному ID, пока программа открыта. Незнакомые ПК требуют
+              подтверждения.
             </div>
             <div id="local" hidden>
               <div class="row">
@@ -415,6 +404,10 @@
               <select id="hostDisplay"></select>
             </div>
             <div class="settings">
+              <label id="acceptIncomingRow" class="switch"
+                ><input type="checkbox" role="switch" id="acceptIncoming" checked />Принимать входящие
+                по постоянному ID</label
+              >
               <label class="switch"
                 ><input type="checkbox" role="switch" id="control" checked />Разрешить управление мышью
                 и клавиатурой</label
@@ -432,10 +425,26 @@
               >
               <p id="ownWarning" hidden>Любой с приглашением сможет войти, пока доступ открыт.</p>
             </div>
-            <button id="host" class="secondary">
+            <button id="host" class="secondary" hidden>
               <svg aria-hidden="true"><use href="#plus" /></svg>
-              <span id="createLabel">Показать мой ID</span>
+              <span id="createLabel">Создать приглашение</span>
             </button>
+          </section>
+          <section id="savedBar" class="recent" aria-labelledby="recentTitle">
+            <div class="recentHead">
+              <div>
+                <h2 id="recentTitle">Недавние и сохранённые ПК</h2>
+                <p id="recentHint" class="hint" hidden>
+                  Двойной клик по карточке отправляет запрос на подключение.
+                </p>
+              </div>
+              <button id="manageContacts" class="link" type="button">Управлять</button>
+            </div>
+            <div id="savedList" class="pcGrid"></div>
+            <p id="savedEmpty" class="emptyCards">
+              После первого подключения компьютер появится здесь — дважды кликни по карточке для
+              быстрого входа.
+            </p>
           </section>
         </main>
         <main id="lobby" hidden>

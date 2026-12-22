@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desk', {
   acceptDirect: (code) => ipcRenderer.invoke('acceptDirect', code),
   pause: () => ipcRenderer.send('pause'),
   stop: () => ipcRenderer.send('stop'),
+  hostPrefs: (prefs) => ipcRenderer.send('hostPrefs', prefs),
   tray: () => ipcRenderer.send('tray'),
   trayMode: (enabled) => ipcRenderer.send('trayMode', enabled),
   relaunchAdmin: () => ipcRenderer.invoke('relaunchAdmin'),

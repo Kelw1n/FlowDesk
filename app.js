@@ -39,11 +39,32 @@ $('toTray').onclick = () => api.tray?.();
 api.trayMode?.(preference('minimizeToTray') !== 'false');
 const savedQuality = preference('quality');
 if (Object.hasOwn(modes, savedQuality)) $('quality').value = savedQuality;
+$('acceptIncoming').checked = preference('acceptIncoming') !== 'false';
 $('shareAudio').checked = preference('shareAudio') === 'true';
 $('shareClipboard').checked = preference('shareClipboard') === 'true';
-$('shareAudio').onchange = () => preference('shareAudio', String($('shareAudio').checked));
-$('shareClipboard').onchange = () =>
+function pushHostPrefs() {
+  api.hostPrefs?.({
+    control: $('control').checked,
+    audio: $('shareAudio').checked,
+    clipboard: $('shareClipboard').checked,
+    displayId: Number($('hostDisplay').value) || undefined,
+    acceptIncoming: $('acceptIncoming').checked,
+  });
+}
+$('acceptIncoming').onchange = () => {
+  preference('acceptIncoming', String($('acceptIncoming').checked));
+  pushHostPrefs();
+};
+$('control').onchange = pushHostPrefs;
+$('hostDisplay').onchange = pushHostPrefs;
+$('shareAudio').onchange = () => {
+  preference('shareAudio', String($('shareAudio').checked));
+  pushHostPrefs();
+};
+$('shareClipboard').onchange = () => {
   preference('shareClipboard', String($('shareClipboard').checked));
+  pushHostPrefs();
+};
 let qualityConfirmed = false;
 let frameExpected = 0,
   lastRepair = 0,
@@ -76,6 +97,7 @@ let quickMode = false,
   remoteClipboardAvailable = false,
   remoteStream = null,
   renamingContactId = '',
+  selectedCardId = '',
   copyIdTimer;
 let manual = false,
   paused = false,
@@ -225,11 +247,13 @@ function network(reset = false) {
   $('routeName').textContent = numeric
     ? 'Другие'
     : $('network').selectedOptions[0].textContent.replace('Локальная сеть · FD1', 'Локально · FD1');
-  $('createLabel').textContent = numeric ? 'Показать мой ID' : 'Создать приглашение';
+  $('acceptIncomingRow').hidden = v !== 'id';
+  $('host').hidden = v === 'id';
+  $('createLabel').textContent = v === 'localId' ? 'Показать локальный ID' : 'Создать приглашение';
   $('manualHint').hidden = v !== 'direct' && v !== 'id';
   $('manualHint').textContent =
     v === 'id'
-      ? 'Один ID на 10 минут. Ты сам подтверждаешь вход.'
+      ? 'Компьютер доступен по постоянному ID, пока программа открыта. Незнакомые ПК требуют подтверждения.'
       : 'На обмен кодами есть 3 минуты. Вход нужно подтвердить.';
   $('ownRow').hidden = $('own').disabled = numeric || v === 'direct';
   if ($('own').disabled) $('own').checked = false;
@@ -306,21 +330,88 @@ function renderDevice(info = deviceInfo) {
   $('dialogMyId').textContent = grouped || '—';
   if (document.activeElement !== $('myDeviceName')) $('myDeviceName').value = info.name || '';
   const contacts = Array.isArray(info.contacts) ? info.contacts : [];
-  $('savedBar').hidden = !contacts.length;
+  $('savedEmpty').hidden = !!contacts.length;
+  $('recentHint').hidden = !contacts.length;
   $('contactsEmpty').hidden = !!contacts.length;
+  const selectCard = (id) => {
+    selectedCardId = id;
+    for (const node of $('savedList').children || []) {
+      node.classList?.toggle?.('selected', node.dataset?.id === id);
+    }
+  };
   $('savedList').replaceChildren(
-    ...contacts.slice(0, 6).map((c) => {
-      const chip = makeEl('button', 'deviceChip');
-      chip.type = 'button';
-      chip.title = 'Подключиться к ' + c.name + ' (' + formatId(c.id) + ')';
-      if (c.favorite) {
-        const star = makeIcon('starFill');
-        if (star) chip.appendChild(star);
-      }
-      chip.appendChild(makeEl('span', 'chipName', c.name));
-      chip.appendChild(makeEl('span', 'chipId', formatId(c.id)));
-      chip.onclick = () => connectToId(c.id);
-      return chip;
+    ...contacts.map((c) => {
+      const card = makeEl('div', 'pcCard' + (selectedCardId === c.id ? ' selected' : ''));
+      card.tabIndex = 0;
+      if (card.dataset) card.dataset.id = c.id;
+      card.title = 'Дважды кликни, чтобы подключиться к ' + c.name;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', c.name + ', ID ' + formatId(c.id) + '. Двойной клик для подключения.');
+      const top = makeEl('div', 'pcTop');
+      const badge = makeEl('span', 'pcBadge');
+      const monIcon = makeIcon('monitor');
+      if (monIcon) badge.appendChild(monIcon);
+      const actions = makeEl('div', 'pcActions');
+      const stopBoth = (fn) => (e) => {
+        e.stopPropagation();
+        return fn(e);
+      };
+      const fav = makeEl('button', 'icon fav' + (c.favorite ? ' active' : ''));
+      fav.type = 'button';
+      fav.title = c.favorite ? 'Убрать из избранного' : 'В избранное';
+      fav.setAttribute('aria-label', fav.title);
+      const favIcon = makeIcon(c.favorite ? 'starFill' : 'starIcon');
+      if (favIcon) fav.appendChild(favIcon);
+      fav.ondblclick = (e) => e.stopPropagation();
+      fav.onclick = stopBoth(async () => {
+        const res = await api.contactSave?.({
+          id: c.id,
+          name: c.name,
+          favorite: !c.favorite,
+          keepOrder: true,
+        });
+        if (res?.device) renderDevice(res.device);
+      });
+      const edit = makeEl('button', 'icon');
+      edit.type = 'button';
+      edit.title = 'Переименовать';
+      edit.setAttribute('aria-label', edit.title);
+      const editIcon = makeIcon('editIcon');
+      if (editIcon) edit.appendChild(editIcon);
+      edit.ondblclick = (e) => e.stopPropagation();
+      edit.onclick = stopBoth(() => {
+        renamingContactId = c.id;
+        $('renameInput').value = c.name;
+        $('renameDialog').showModal?.();
+        $('renameInput').focus();
+        $('renameInput').select?.();
+      });
+      const del = makeEl('button', 'icon');
+      del.type = 'button';
+      del.title = 'Удалить';
+      del.setAttribute('aria-label', del.title);
+      const delIcon = makeIcon('trashIcon');
+      if (delIcon) del.appendChild(delIcon);
+      del.ondblclick = (e) => e.stopPropagation();
+      del.onclick = stopBoth(async () => {
+        const res = await api.contactDelete?.(c.id);
+        if (res?.device) renderDevice(res.device);
+      });
+      actions.append(fav, edit, del);
+      top.append(badge, actions);
+      const meta = makeEl('div', 'deviceMeta');
+      meta.appendChild(makeEl('div', 'pcName', c.name));
+      meta.appendChild(makeEl('div', 'pcId', formatId(c.id)));
+      card.append(top, meta, makeEl('div', 'pcFoot', '2× клик — подключиться'));
+      card.onclick = () => selectCard(c.id);
+      card.ondblclick = () => connectToId(c.id);
+      card.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          connectToId(c.id);
+        }
+      };
+      return card;
     }),
   );
   $('contactsList').replaceChildren(
@@ -411,6 +502,7 @@ async function refresh() {
   $('pauseHint').textContent = data.pauseKey ? 'Пауза и продолжение · Ctrl + Alt + Shift + F10' : '';
   network();
   $('hotkey').textContent = data.hotkey ? 'Остановить · Ctrl + Alt + Shift + F12' : '';
+  pushHostPrefs();
 }
 $('copyMyId').onclick = async () => {
   const ok = await api.copyDeviceId?.().catch(() => false);
@@ -424,6 +516,30 @@ $('devicesBtn').onclick = $('manageContacts').onclick = () => {
   $('devicesDialog').showModal?.();
 };
 $('closeDevices').onclick = () => $('devicesDialog').close?.();
+for (const dlgId of ['devicesDialog', 'renameDialog', 'updateDialog', 'guide']) {
+  const dlg = $(dlgId);
+  dlg.onpointerdown = (e) => {
+    if (e.target !== dlg || typeof dlg.getBoundingClientRect !== 'function') return;
+    const r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+      dlg.close?.();
+    }
+  };
+}
+document.addEventListener('pointerdown', (e) => {
+  if (
+    !$('metrics').hidden &&
+    !$('metrics').contains?.(e.target) &&
+    !$('meters').contains?.(e.target)
+  )
+    toggleStats(false);
+  if (
+    !$('keysMenu').hidden &&
+    !$('keysMenu').contains?.(e.target) &&
+    !$('keysBtn').contains?.(e.target)
+  )
+    toggleKeys(false);
+});
 $('adminBtn').onclick = () => void api.relaunchAdmin?.();
 $('regenId').onclick = async () => {
   const res = await api.deviceRegenerate?.();
@@ -1000,6 +1116,47 @@ $('restart').onclick = () => {
 $('getFull').onclick = () => api.downloadPage();
 $('check').onclick = () => api.check();
 api.on((m) => {
+  if (m.t === 'standby') {
+    if (!role) {
+      if (m.state === 'online') {
+        $('status').className = 'status on';
+        $('status').textContent = 'Готов к подключению';
+      } else if (m.state === 'connecting') {
+        $('status').className = 'status wait';
+        $('status').textContent = 'Подключение ID…';
+      } else {
+        $('status').className = 'status';
+        $('status').textContent = 'Доступ закрыт';
+      }
+    }
+    return;
+  }
+  if (m.t === 'incoming') {
+    if (role) return;
+    role = 'host';
+    quickMode = true;
+    signalOnly = true;
+    manual = false;
+    control = m.control === true;
+    audioEnabled = m.audio === true;
+    clipboardEnabled = m.clipboard === true;
+    activeDisplayId = m.displayId ?? activeDisplayId;
+    started = deadline = 0;
+    paused = false;
+    uipiBlocked = false;
+    quickRetry = 0;
+    $('uipiBanner').hidden = true;
+    cancelAction('Отменить');
+    $('replyBox').hidden = $('verify').hidden = $('ownerActions').hidden = true;
+    $('status').className = 'status wait';
+    $('status').textContent = 'Входящий запрос';
+    lobby(
+      'Этот компьютер',
+      'Входящее подключение…',
+      'Подтверди доступ во всплывающем окне.',
+    );
+    return;
+  }
   if (m.t === 'device') {
     renderDevice(m);
     return;

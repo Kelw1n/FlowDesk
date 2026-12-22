@@ -76,9 +76,18 @@ let win,
   tray,
   minimizeToTray = true,
   active,
+  standby = null,
+  shuttingDown = false,
   keyboard,
   hotkey = false,
   pauseKey = false;
+const hostPrefs = {
+  control: true,
+  audio: false,
+  clipboard: false,
+  displayId: undefined,
+  acceptIncoming: true,
+};
 const shortcut = 'CommandOrControl+Alt+Shift+F12';
 const post = (t, data = {}) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', { t, ...data });
@@ -135,6 +144,8 @@ function updateTray() {
   items.push({
     label: 'Выход',
     click: () => {
+      shuttingDown = true;
+      stopStandby();
       stop();
       tray?.destroy();
       tray = null;
@@ -255,6 +266,8 @@ function syncClipWatch(s) {
 }
 async function triggerAdminRelaunch() {
   if (adminMode || process.platform !== 'win32') return { ok: false };
+  shuttingDown = true;
+  stopStandby();
   stop();
   const launcher = process.env.PORTABLE_EXECUTABLE_FILE;
   const target =
@@ -272,11 +285,13 @@ async function triggerAdminRelaunch() {
     app.exit(0);
     return { ok: true };
   }
+  shuttingDown = false;
   try {
     app.requestSingleInstanceLock?.();
   } catch {
     // Best-effort re-acquire after UAC cancellation.
   }
+  if (!active && hostPrefs.acceptIncoming) startStandby();
   return { ok: false, canceled: true };
 }
 function addresses() {
@@ -366,14 +381,18 @@ function stop(reason = '', notify = true) {
     win.setFullScreen(false);
     setTitle('FlowDesk');
     post('end', { reason });
+    if (!shuttingDown) {
+      if (hostPrefs.acceptIncoming) startStandby();
+      else post('standby', { state: 'off' });
+    }
   }
 }
 function peerEnded(s) {
   if (active !== s) return;
-  if (s.role === 'host' && (s.own || s.permanent)) {
+  if (s.role === 'host' && s.own) {
     reset(s);
-    setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
-    post('waiting', { own: s.own, permanent: s.permanent, code: s.quick ? s.secret : null });
+    setTitle('FlowDesk • Личный доступ включён');
+    post('waiting', { own: true });
   } else stop('Сеанс завершён', false);
 }
 function grace(s) {
@@ -541,32 +560,7 @@ async function request(s, msg) {
     deviceName: store?.info().name || os.hostname(),
   });
 }
-function attach(s) {
-  const link = (s.link = new Link({
-    role: s.role,
-    quick: s.quick,
-    key: s.key,
-    secret: s.secret,
-    url: s.url,
-  }));
-  const target = link.local ? new URL(s.url).host : '';
-  if (s.quick && !target) {
-    post('status', {
-      text: s.role === 'host' ? 'Создаю ID…' : 'Ищу компьютер…',
-      detail: 'Подключение через FlowDesk ID',
-    });
-    s.dialTimer = setTimeout(() => {
-      if (active === s && !link.established)
-        stop('Сервис ID недоступен. Выбери локальную сеть или подключение по двум кодам.');
-    }, 30000);
-  }
-  if (target && s.role === 'view') {
-    post('status', { text: 'Подключаюсь к компьютеру…', detail: target });
-    s.dialTimer = setTimeout(() => {
-      if (active === s && !link.established)
-        stop(s.dialError || 'L02 · ПК не отвечает. Проверь адрес и доступность сети.');
-    }, 22000);
-  }
+function bindLinkEvents(s, link, target) {
   link.on('ready', () => {
     if (active !== s) return;
     clearTimeout(s.dialTimer);
@@ -651,10 +645,131 @@ function attach(s) {
     if (['offer', 'answer', 'ice', 'synced', 'backup', 'chunk', 'ack', 'action'].includes(msg.t))
       post('signal', { msg });
   });
+}
+function stopStandby() {
+  if (!standby) return;
+  const st = standby;
+  standby = null;
+  st.link?.removeAllListeners();
+  st.link?.close();
+}
+function startStandby() {
+  if (shuttingDown || active || !hostPrefs.acceptIncoming || !win || win.isDestroyed()) {
+    if (!active && !hostPrefs.acceptIncoming) post('standby', { state: 'off' });
+    return;
+  }
+  const info = getDevice()?.info();
+  if (!info?.id) return;
+  if (standby && standby.secret === info.id) {
+    post('standby', { state: standby.online ? 'online' : 'connecting' });
+    return;
+  }
+  stopStandby();
+  const st = (standby = {
+    role: 'host',
+    quick: true,
+    permanent: true,
+    standby: true,
+    online: false,
+    epoch: 0,
+    url: quick.endpoint,
+    secret: info.id,
+    invite: info.id,
+  });
+  const link = (st.link = new Link({
+    role: 'host',
+    quick: true,
+    url: st.url,
+    secret: st.secret,
+  }));
+  post('standby', { state: 'connecting' });
+  link.on('ready', () => {
+    if (standby !== st) return;
+    st.online = true;
+    post('standby', { state: 'online' });
+  });
+  link.on('state', () => {
+    if (standby !== st) return;
+    st.online = false;
+    post('standby', { state: 'connecting' });
+  });
+  link.on('fatal', () => {
+    if (standby !== st) return;
+    stopStandby();
+    post('standby', { state: 'off' });
+  });
+  link.on('pair', (ice) => {
+    if (standby !== st) return;
+    st.ice = ice;
+  });
+  link.on('left', () => {
+    if (standby !== st) return;
+    st.ice = [];
+  });
+  link.on('data', (msg) => {
+    if (standby !== st || msg.t !== 'request') return;
+    if (active) {
+      link.send({ t: 'deny' });
+      return;
+    }
+    standby = null;
+    st.standby = false;
+    active = st;
+    st.control = hostPrefs.control === true;
+    st.audio = hostPrefs.audio === true && process.platform === 'win32';
+    st.clipboard = hostPrefs.clipboard === true;
+    if (st.control && !keyboard) {
+      try {
+        keyboard = controller();
+      } catch {
+        st.control = false;
+      }
+    }
+    applySessionDisplay(st, hostPrefs.displayId);
+    link.removeAllListeners();
+    bindLinkEvents(st, link, '');
+    post('incoming', {
+      control: st.control,
+      audio: st.audio,
+      clipboard: st.clipboard,
+      displayId: st.displayId,
+    });
+    void request(st, msg).catch(() => stop('Не удалось подтвердить доступ'));
+  });
+  link.connect();
+}
+function attach(s) {
+  const link = (s.link = new Link({
+    role: s.role,
+    quick: s.quick,
+    key: s.key,
+    secret: s.secret,
+    url: s.url,
+  }));
+  const target = link.local ? new URL(s.url).host : '';
+  if (s.quick && !target) {
+    post('status', {
+      text: s.role === 'host' ? 'Создаю ID…' : 'Ищу компьютер…',
+      detail: 'Подключение через FlowDesk ID',
+    });
+    s.dialTimer = setTimeout(() => {
+      if (active === s && !link.established)
+        stop('Сервис ID недоступен. Выбери локальную сеть или подключение по двум кодам.');
+    }, 30000);
+  }
+  if (target && s.role === 'view') {
+    post('status', { text: 'Подключаюсь к компьютеру…', detail: target });
+    s.dialTimer = setTimeout(() => {
+      if (active === s && !link.established)
+        stop(s.dialError || 'L02 · ПК не отвечает. Проверь адрес и доступность сети.');
+    }, 22000);
+  }
+  bindLinkEvents(s, link, target);
   link.connect();
 }
 async function start(o) {
   if (active) return 'Сначала отключи текущий сеанс';
+  stopStandby();
   const s = (active = { role: o.role, epoch: 0 });
   try {
     if (o.role === 'host') {
@@ -812,11 +927,34 @@ ipcMain.handle('copyDeviceId', async (e) => {
     return false;
   }
 });
+ipcMain.on('hostPrefs', (e, prefs) => {
+  if (!valid(e) || !prefs || typeof prefs !== 'object') return;
+  if (typeof prefs.control === 'boolean') hostPrefs.control = prefs.control;
+  if (typeof prefs.audio === 'boolean') hostPrefs.audio = prefs.audio;
+  if (typeof prefs.clipboard === 'boolean') hostPrefs.clipboard = prefs.clipboard;
+  if (prefs.displayId === undefined || Number.isFinite(Number(prefs.displayId))) {
+    hostPrefs.displayId = prefs.displayId === undefined ? undefined : Number(prefs.displayId);
+  }
+  if (typeof prefs.acceptIncoming === 'boolean') hostPrefs.acceptIncoming = prefs.acceptIncoming;
+  if (!active) {
+    if (hostPrefs.acceptIncoming) startStandby();
+    else {
+      stopStandby();
+      post('standby', { state: 'off' });
+    }
+  }
+});
 ipcMain.handle('deviceRegenerate', (e) => {
   if (!valid(e)) return null;
   if (active) return { error: 'Сначала заверши текущий сеанс' };
   const store = getDevice();
-  return store ? { device: store.regenerateId() } : null;
+  if (!store) return null;
+  const info = store.regenerateId();
+  if (hostPrefs.acceptIncoming) {
+    stopStandby();
+    startStandby();
+  }
+  return { device: info };
 });
 ipcMain.handle('deviceRename', (e, name) => {
   if (!valid(e)) return null;
@@ -1143,7 +1281,14 @@ app.whenReady().then(() => {
   pauseKey = globalShortcut.register('CommandOrControl+Alt+Shift+F10', pause);
   hotkey = globalShortcut.register(shortcut, () => stop('Доступ отключён горячей клавишей'));
   for (const name of ['lock-screen', 'suspend'])
-    powerMonitor.on(name, () => stop('Доступ отключён при блокировке или переходе в сон'));
+    powerMonitor.on(name, () => {
+      stopStandby();
+      stop('Доступ отключён при блокировке или переходе в сон');
+    });
+  for (const name of ['unlock-screen', 'resume'])
+    powerMonitor.on(name, () => {
+      if (!shuttingDown && !active && hostPrefs.acceptIncoming) startStandby();
+    });
   const onDisplaysChanged = () => {
     const list = displaysList();
     post('display', { display: displaySize(), displays: list });
@@ -1157,6 +1302,8 @@ app.whenReady().then(() => {
   screen.on('display-added', onDisplaysChanged);
   screen.on('display-removed', onDisplaysChanged);
   win.on('close', () => {
+    shuttingDown = true;
+    stopStandby();
     stop();
     tray?.destroy();
     tray = null;

@@ -130,6 +130,8 @@ function renderer(preferences = {}) {
         replaceChildren() {},
         add() {},
         setAttribute() {},
+        contains: () => false,
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 100 }),
       });
     }
     return elements.get(id);
@@ -156,6 +158,7 @@ function renderer(preferences = {}) {
         theme() {},
         tray() {},
         trayMode() {},
+        hostPrefs() {},
         relaunchAdmin: async () => ({ ok: false }),
         setDisplay: async () => null,
         setClipboard() {},
