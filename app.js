@@ -253,7 +253,7 @@ function updateChatBadges() {
   }
 }
 function showToast(text, actionLabel = '', onAction = null) {
-  clearTimeout(toastTimer);
+  if (typeof clearTimeout === 'function') clearTimeout(toastTimer);
   $('toastText').textContent = text;
   toastActionFn = typeof onAction === 'function' ? onAction : null;
   $('toastAction').hidden = !toastActionFn || !actionLabel;
@@ -269,7 +269,7 @@ function showToast(text, actionLabel = '', onAction = null) {
 $('toastAction').onclick = () => {
   const fn = toastActionFn;
   toastActionFn = null;
-  clearTimeout(toastTimer);
+  if (typeof clearTimeout === 'function') clearTimeout(toastTimer);
   $('toast').hidden = true;
   if (fn) fn();
 };
@@ -375,7 +375,7 @@ function setFsNavHidden(hidden) {
   if (nav) nav.classList.toggle('navHidden', !!hidden);
 }
 function scheduleFsHide(delay = 2200) {
-  clearTimeout(fsHideTimer);
+  if (typeof clearTimeout === 'function') clearTimeout(fsHideTimer);
   if (
     !fullscreen ||
     !$('metrics').hidden ||
@@ -396,7 +396,7 @@ $('viewer').onpointermove = (e) => {
   if (!fullscreen) return;
   if (e.clientY <= 8) {
     setFsNavHidden(false);
-    clearTimeout(fsHideTimer);
+    if (typeof clearTimeout === 'function') clearTimeout(fsHideTimer);
   } else if (e.clientY > 58) {
     scheduleFsHide(1800);
   }
@@ -1646,7 +1646,7 @@ api.on((m) => {
     $('full').setAttribute('aria-label', $('full').title);
     if (fullscreen) scheduleFsHide(2500);
     else {
-      clearTimeout(fsHideTimer);
+      if (typeof clearTimeout === 'function') clearTimeout(fsHideTimer);
       setFsNavHidden(false);
     }
     return;
