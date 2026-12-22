@@ -1317,7 +1317,6 @@ function cleanupBrokenShortcut() {
     // Ignore shortcut cleanup errors.
   }
 }
-cleanupBrokenShortcut();
 app.whenReady().then(() => {
   cleanupBrokenShortcut();
   if (process.platform === 'win32') app.setAppUserModelId('io.github.kelw1n.flowdesk');
