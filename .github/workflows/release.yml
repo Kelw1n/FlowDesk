@@ -110,8 +110,7 @@ jobs:
           git -C "$feed" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Signed FlowDesk update $TAG"
           git -C "$feed" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/ota-$TAG"
           notes=$(printf '%s\n' \
-            "- Тихие уведомления об обновлениях с ETag-кэшем (проверка при запуске и раз в 6 часов вместо постоянных опросов)" \
-            "- Баннер «Вышло обновление» внутри окна, системное уведомление Windows и встроенный список изменений (changelog)" \
-            "- Полностью обновлённый README и свежие скриншоты актуального интерфейса v0.6.3" \
-            "- Кастомная полоса прокрутки, карточки устройств в стиле AnyDesk, постоянный 9-значный ID, доверенные ПК (Ed25519), звук, выбор монитора, буфер обмена и трей")
+            "- Плавная круговая анимация смены темы (View Transitions), расходящаяся от кнопки переключения" \
+            "- Анимация вращения и масштабирования иконки солнца и луны (с учётом настройки уменьшения движения Windows)" \
+            "- Синхронизация фонового цвета окна при переключении между тёмной и светлой темами")
           gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "$notes"

@@ -29,10 +29,63 @@ function applyTheme(dark) {
   $('theme').setAttribute('aria-label', $('theme').title);
   api.theme(dark ? 'dark' : 'light');
 }
+let themeSpinTimer, themeFadeTimer;
 $('theme').onclick = () => {
   const dark = !document.documentElement.classList.contains('dark');
-  applyTheme(dark);
   preference('theme', dark ? 'dark' : 'light');
+  const reduce =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const spinIcon = () => {
+    if (reduce || typeof setTimeout !== 'function') return;
+    const btn = $('theme');
+    btn.classList.remove?.('spinning');
+    void btn.offsetWidth;
+    btn.classList.add?.('spinning');
+    clearTimeout(themeSpinTimer);
+    themeSpinTimer = setTimeout(() => btn.classList.remove?.('spinning'), 500);
+  };
+  if (!reduce && typeof document.startViewTransition === 'function') {
+    const rect = $('theme').getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+    const transition = document.startViewTransition(() => {
+      applyTheme(dark);
+    });
+    spinIcon();
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 480,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        );
+      })
+      .catch(() => {});
+    return;
+  }
+  if (!reduce && typeof setTimeout === 'function') {
+    document.documentElement.classList.add?.('theme-fade');
+    clearTimeout(themeFadeTimer);
+    themeFadeTimer = setTimeout(
+      () => document.documentElement.classList.remove?.('theme-fade'),
+      360,
+    );
+  }
+  applyTheme(dark);
+  spinIcon();
 };
 applyTheme(preference('theme') !== 'light');
 $('toTray').onclick = () => api.tray?.();

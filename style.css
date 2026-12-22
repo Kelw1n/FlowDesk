@@ -1696,3 +1696,45 @@ dd {
 #changelogList li::marker {
   color: var(--accent);
 }
+/* Smooth radial theme transition & sun/moon icon micro-animation */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2;
+}
+:root.theme-fade,
+:root.theme-fade * {
+  transition:
+    background-color 0.32s ease,
+    color 0.32s ease,
+    border-color 0.32s ease !important;
+}
+#theme svg {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#theme:hover svg {
+  transform: rotate(18deg) scale(1.08);
+}
+#theme.spinning svg {
+  animation: themeSpin 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes themeSpin {
+  0% {
+    transform: rotate(-110deg) scale(0.62);
+    opacity: 0.45;
+  }
+  65% {
+    transform: rotate(14deg) scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+    opacity: 1;
+  }
+}

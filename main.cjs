@@ -1120,8 +1120,10 @@ ipcMain.on('trayMode', (e, enabled) => {
   }
 });
 ipcMain.on('theme', (e, mode) => {
-  if (valid(e) && (mode === 'light' || mode === 'dark'))
+  if (valid(e) && (mode === 'light' || mode === 'dark')) {
     require('electron').nativeTheme.themeSource = mode;
+    win.setBackgroundColor?.(mode === 'dark' ? '#1a1b1e' : '#ffffff');
+  }
 });
 ipcMain.on('fullscreen', (e) => {
   if (valid(e) && active?.role === 'view') win.setFullScreen(!win.isFullScreen());
