@@ -111,13 +111,19 @@ function renderer(preferences = {}) {
     sent = [];
   function element(id) {
     if (!elements.has(id)) {
+      const classes = new Set(id === 'html' ? ['dark'] : []);
       elements.set(id, {
         hidden: true,
         value: id === 'quality' ? 'auto' : '',
         classList: {
-          toggle() {},
-          contains() {
-            return false;
+          toggle(name, force) {
+            const next = force === undefined ? !classes.has(name) : !!force;
+            if (next) classes.add(name);
+            else classes.delete(name);
+            return next;
+          },
+          contains(name) {
+            return classes.has(name);
           },
         },
         focus() {},
@@ -130,8 +136,40 @@ function renderer(preferences = {}) {
   }
   const context = vm.createContext({
     Option: class {},
-    document: { getElementById: element, documentElement: element('html'), addEventListener() {} },
-    window: { desk: { theme() {}, on() {}, init: () => new Promise(() => {}) } },
+    document: {
+      getElementById: element,
+      documentElement: element('html'),
+      addEventListener() {},
+      createElement: (tag) => ({
+        tag,
+        className: '',
+        textContent: '',
+        type: '',
+        title: '',
+        setAttribute() {},
+        appendChild() {},
+        append() {},
+      }),
+    },
+    window: {
+      desk: {
+        theme() {},
+        tray() {},
+        trayMode() {},
+        relaunchAdmin: async () => ({ ok: false }),
+        setDisplay: async () => null,
+        setClipboard() {},
+        clipIn() {},
+        copyDeviceId: async () => true,
+        deviceRegenerate: async () => null,
+        deviceRename: async () => null,
+        contactSave: async () => null,
+        contactDelete: async () => null,
+        untrustPeer: async () => null,
+        on() {},
+        init: () => new Promise(() => {}),
+      },
+    },
     localStorage: {
       getItem: (key) => preferences[key] ?? null,
       setItem: (key, value) => {
@@ -183,11 +221,18 @@ test('preferences remember display choices and ignore invalid quality values', (
   const prefs = { quality: 'not-a-profile' };
   const { element } = renderer(prefs);
   assert.equal(element('quality').value, 'auto');
+  assert.equal(element('html').classList.contains('dark'), true);
   element('quality').value = 'detail';
   element('quality').onchange();
   element('theme').onclick();
-  assert.deepEqual(prefs, { quality: 'detail', theme: 'dark' });
-  assert.equal(renderer(prefs).element('quality').value, 'detail');
+  assert.equal(element('html').classList.contains('dark'), false);
+  assert.deepEqual(prefs, { quality: 'detail', theme: 'light' });
+  const reloaded = renderer(prefs);
+  assert.equal(reloaded.element('quality').value, 'detail');
+  assert.equal(reloaded.element('html').classList.contains('dark'), false);
+  reloaded.element('theme').onclick();
+  assert.equal(reloaded.element('html').classList.contains('dark'), true);
+  assert.equal(prefs.theme, 'dark');
 });
 test('video repair stays inside the live session and never triggers on idle or pointer motion', () => {
   const { run, sent } = renderer();

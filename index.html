@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" class="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -84,6 +84,44 @@
           <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1" />
         </symbol>
         <symbol id="enter" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
+        <symbol id="trayIcon" viewBox="0 0 24 24">
+          <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 4v11m-4-4 4 4 4-4" />
+        </symbol>
+        <symbol id="volOn" viewBox="0 0 24 24">
+          <path d="M11 5 6 9H2v6h4l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7m3.2-10.2a9 9 0 0 1 0 13.4" />
+        </symbol>
+        <symbol id="volOff" viewBox="0 0 24 24">
+          <path d="M11 5 6 9H2v6h4l5 4V5Zm11 4-6 6m0-6 6 6" />
+        </symbol>
+        <symbol id="clipIcon" viewBox="0 0 24 24">
+          <path d="M9 3h6a1 1 0 0 1 1 1v2H8V4a1 1 0 0 1 1-1ZM8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+        </symbol>
+        <symbol id="keysIcon" viewBox="0 0 24 24">
+          <rect x="2" y="5" width="20" height="14" rx="2.5" />
+          <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M11 13h.01M15 13h.01M8 16h8" />
+        </symbol>
+        <symbol id="starIcon" viewBox="0 0 24 24">
+          <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z" />
+        </symbol>
+        <symbol id="starFill" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z"
+          />
+        </symbol>
+        <symbol id="usersIcon" viewBox="0 0 24 24">
+          <circle cx="9" cy="8" r="3.5" />
+          <path d="M3 19c0-3 2.7-5 6-5s6 2 6 5M16 11a3 3 0 1 0-1-5.8M18 14.2c1.8.6 3 2.1 3 4.3" />
+        </symbol>
+        <symbol id="shieldAdmin" viewBox="0 0 24 24">
+          <path d="M12 2c3 2 6 3 9 3v6q0 7-9 11Q3 18 3 11V5q4 0 9-3Zm0 6v4m0 3.5v.2" />
+        </symbol>
+        <symbol id="editIcon" viewBox="0 0 24 24">
+          <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5Z" />
+        </symbol>
+        <symbol id="trashIcon" viewBox="0 0 24 24">
+          <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v5m4-5v5" />
+        </symbol>
       </defs>
     </svg>
     <div id="home">
@@ -92,14 +130,24 @@
           <div class="brand">
             <img width="36" height="36" alt="" src="assets/flowdesk.png" /> FlowDesk
           </div>
-          <button
-            id="theme"
-            class="icon"
-            title="Включить тёмную тему"
-            aria-label="Включить тёмную тему"
-          >
-            <svg><use id="themeSymbol" href="#moon" /></svg>
-          </button>
+          <div class="headerActions">
+            <button
+              id="toTray"
+              class="icon"
+              title="Свернуть в трей"
+              aria-label="Свернуть в трей"
+            >
+              <svg aria-hidden="true"><use href="#trayIcon" /></svg>
+            </button>
+            <button
+              id="theme"
+              class="icon"
+              title="Включить светлую тему"
+              aria-label="Включить светлую тему"
+            >
+              <svg><use id="themeSymbol" href="#sun" /></svg>
+            </button>
+          </div>
         </header>
         <div id="device">
           <svg id="machine" viewBox="0 0 320 258" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -233,8 +281,29 @@
           <h1>Этот компьютер</h1>
           <div class="status" id="status" role="status">Доступ закрыт</div>
           <div id="displaySize"></div>
+          <div id="adminBadge" hidden>Администратор</div>
+          <div id="myIdBox" hidden>
+            <span class="idLabel">Постоянный ID</span>
+            <div class="idLine">
+              <strong id="myIdValue"></strong>
+              <button
+                id="copyMyId"
+                class="icon"
+                title="Скопировать мой ID"
+                aria-label="Скопировать мой ID"
+              >
+                <svg aria-hidden="true"><use id="copyMyIdSymbol" href="#copyIcon" /></svg>
+              </button>
+            </div>
+          </div>
         </div>
         <div id="tools">
+          <button id="devicesBtn" title="Устройства и контакты">
+            <svg aria-hidden="true"><use href="#usersIcon" /></svg> Устройства
+          </button>
+          <button id="adminBtn" hidden title="Перезапустить от имени администратора">
+            <svg aria-hidden="true"><use href="#shieldAdmin" /></svg> От администратора
+          </button>
           <button id="updates" title="Открыть обновления">
             <svg aria-hidden="true"><use href="#refresh" /></svg>
             <span id="updateLabel">Обновления</span><span id="version"></span>
@@ -272,6 +341,13 @@
               </button>
             </div>
             <div id="inviteError" class="error" role="alert"></div>
+            <div id="savedBar" hidden>
+              <div class="savedHead">
+                <span>Мои устройства</span>
+                <button id="manageContacts" class="link">Управлять</button>
+              </div>
+              <div id="savedList"></div>
+            </div>
             <div class="qualityRow">
               <svg aria-hidden="true"><use href="#sliders" /></svg><label for="quality">Качество</label>
               <select id="quality" aria-describedby="qualityHint">
@@ -334,10 +410,21 @@
                 />
               </div>
             </div>
+            <div id="displayRow" class="method" hidden>
+              <label for="hostDisplay">Монитор</label>
+              <select id="hostDisplay"></select>
+            </div>
             <div class="settings">
               <label class="switch"
                 ><input type="checkbox" role="switch" id="control" checked />Разрешить управление мышью
                 и клавиатурой</label
+              >
+              <label class="switch"
+                ><input type="checkbox" role="switch" id="shareAudio" />Передавать системный звук</label
+              >
+              <label class="switch"
+                ><input type="checkbox" role="switch" id="shareClipboard" />Синхронизация буфера
+                обмена</label
               >
               <label id="ownRow" class="switch" hidden
                 ><input type="checkbox" role="switch" id="own" aria-describedby="ownWarning" />Вход без
@@ -377,6 +464,7 @@
                 <svg><use id="pauseSymbol" href="#pauseIcon" /></svg><span id="pauseLabel"></span>
               </button>
               <small id="pauseHint"></small>
+              <select id="liveDisplay" hidden aria-label="Выбор монитора"></select>
               <button id="hostFile" class="secondary" hidden>Отправить файл</button>
             </div>
             <button class="primary" id="copy" hidden>
@@ -428,7 +516,8 @@
           ><span id="stats"></span>
         </button>
         <div class="spacer"></div>
-        <button
+        <select id="remoteDisplay" hidden aria-label="Монитор удалённого ПК"></select
+        ><button
           id="localControl"
           hidden
           aria-pressed="true"
@@ -436,6 +525,31 @@
         >
           <svg aria-hidden="true"><use href="#point" /></svg
           ><span id="inputLabel">Ввод включён</span></button
+        ><button
+          id="keysBtn"
+          hidden
+          aria-controls="keysMenu"
+          aria-expanded="false"
+          title="Системные сочетания клавиш"
+          aria-label="Системные сочетания клавиш"
+        >
+          <svg aria-hidden="true"><use href="#keysIcon" /></svg></button
+        ><button
+          id="clipSync"
+          hidden
+          aria-pressed="true"
+          title="Синхронизация буфера обмена"
+          aria-label="Синхронизация буфера обмена"
+        >
+          <svg aria-hidden="true"><use href="#clipIcon" /></svg></button
+        ><button
+          id="muteAudio"
+          hidden
+          aria-pressed="false"
+          title="Выключить звук"
+          aria-label="Выключить звук"
+        >
+          <svg aria-hidden="true"><use id="audioSymbol" href="#volOn" /></svg></button
         ><select id="profile" aria-label="Качество"></select
         ><button id="viewFile" title="Отправить файл" aria-label="Отправить файл" hidden>
           <svg viewBox="0 0 24 24">
@@ -476,9 +590,19 @@
         <button class="secondary" id="reserve">Включить резервный канал</button>
         <button class="secondary" id="retry">Переподключиться</button>
       </aside>
+      <div id="keysMenu" hidden role="menu" aria-label="Системные сочетания клавиш">
+        <button id="comboWinD" type="button"><b>Win + D</b><span>Свернуть всё</span></button>
+        <button id="comboWinDown" type="button"><b>Win + ↓</b><span>Свернуть окно</span></button>
+        <button id="comboAltTab" type="button"><b>Alt + Tab</b><span>Переключить окно</span></button>
+        <button id="comboTaskMgr" type="button"><b>Ctrl + Shift + Esc</b><span>Диспетчер задач</span></button>
+        <button id="comboWin" type="button"><b>Win</b><span>Меню «Пуск»</span></button>
+      </div>
       <div id="stage" aria-label="Удалённый экран" tabindex="0">
         <div id="curtain" hidden>
           <svg aria-hidden="true"><use href="#pauseIcon" /></svg> Владелец приостановил показ
+        </div>
+        <div id="uipiBanner" role="status" hidden>
+          Окно открыто от администратора — Windows блокирует ввод. Запусти FlowDesk от администратора на том ПК.
         </div>
         <video id="video" muted autoplay playsinline></video
         ><img id="frame" hidden alt="Экран другого ПК" /><span
@@ -496,6 +620,92 @@
       <progress id="fileProgress" max="1" value="0"></progress>
       <small id="fileStatus"></small>
     </div>
+    <dialog id="devicesDialog" aria-labelledby="devicesTitle">
+      <div class="row">
+        <h2 id="devicesTitle">Устройства и контакты</h2>
+        <button id="closeDevices" class="icon" aria-label="Закрыть">
+          <svg aria-hidden="true"><use href="#close" /></svg>
+        </button>
+      </div>
+      <section class="devSection">
+        <h3>Это устройство</h3>
+        <div class="devIdRow">
+          <strong id="dialogMyId">—</strong>
+          <button id="regenId" class="secondary" type="button">Сменить ID</button>
+        </div>
+        <div class="devNameRow">
+          <input
+            id="myDeviceName"
+            type="text"
+            maxlength="48"
+            autocomplete="off"
+            aria-label="Имя этого устройства"
+            placeholder="Имя компьютера"
+          />
+          <button id="saveDeviceName" class="secondary" type="button">Сохранить</button>
+        </div>
+        <p class="devHint">
+          Постоянный 9-значный ID не меняется после перезапуска. Друзья могут запомнить его в списке
+          ниже.
+        </p>
+      </section>
+      <section class="devSection">
+        <h3>Сохранённые устройства</h3>
+        <div class="devAddRow">
+          <input
+            id="newContactName"
+            type="text"
+            maxlength="48"
+            autocomplete="off"
+            aria-label="Имя контакта"
+            placeholder="Имя (например, ПК друга)"
+          />
+          <input
+            id="newContactId"
+            type="text"
+            maxlength="14"
+            autocomplete="off"
+            aria-label="ID контакта"
+            placeholder="9 цифр ID"
+          />
+          <button id="addContact" class="primary" type="button">Добавить</button>
+        </div>
+        <div id="contactFormError" class="error" role="alert"></div>
+        <div id="contactsList" class="devList"></div>
+        <p id="contactsEmpty" class="devHint">
+          После успешного подключения по ID устройство автоматически появится здесь.
+        </p>
+      </section>
+      <section class="devSection">
+        <h3>Доверенные ПК (вход без подтверждения)</h3>
+        <div id="trustedList" class="devList"></div>
+        <p id="trustedEmpty" class="devHint">
+          При подключении по ID можно нажать «Запомнить и разрешить» — тогда это устройство сможет
+          подключаться по твоему постоянному ID без повторного вопроса.
+        </p>
+      </section>
+    </dialog>
+    <dialog id="renameDialog" aria-labelledby="renameTitle">
+      <div class="row">
+        <h2 id="renameTitle">Переименовать устройство</h2>
+        <button id="renameCancel" class="icon" aria-label="Закрыть">
+          <svg aria-hidden="true"><use href="#close" /></svg>
+        </button>
+      </div>
+      <div class="devNameRow">
+        <input
+          id="renameInput"
+          type="text"
+          maxlength="48"
+          autocomplete="off"
+          aria-label="Новое имя устройства"
+          placeholder="Введите имя"
+        />
+      </div>
+      <div class="dialogActions">
+        <button id="renameSave" class="primary" type="button">Сохранить</button>
+      </div>
+    </dialog>
     <dialog id="updateDialog" aria-labelledby="updateTitle">
       <div class="row">
         <h2 id="updateTitle">Обновления</h2>
@@ -537,14 +747,16 @@
         «Подключиться».
       </p>
       <details open>
-        <summary>Подключение по ID</summary>
+        <summary>Постоянный ID и устройства</summary>
         <p>
-          Для интернета используй 9 цифр, для одной локальной сети — 12. Сверьте проверочный номер
-          голосом. Владелец нажимает «Разрешить» только при совпадении. ID действует 10 минут до входа.
+          У каждого ПК есть постоянный 9-значный ID — его можно запомнить в разделе «Устройства» и
+          подключаться в один клик. При первом входе владелец может нажать «Запомнить и разрешить»,
+          чтобы доверять этому устройству по ключу Ed25519 без повторного подтверждения. Доступ можно
+          в любой момент отозвать в списке доверенных ПК.
         </p>
         <p>
-          Сервис ID на Railway помогает установить прямое соединение. Если сеть его блокирует, попробуй
-          локальный ID или свой WSS с TURN.
+          Сервис ID на Railway помогает установить прямое соединение (и поддерживает Cloudflare TURN
+          для строгого NAT). Если сеть его блокирует, попробуй локальный ID или свой WSS.
         </p>
       </details>
       <details>
@@ -605,9 +817,11 @@
         <summary>Во время сеанса</summary>
         <p>
           Если владелец разрешил управление, кнопка с указателем отключает или включает передачу твоей
-          мыши и клавиатуры. Показ продолжается. Нажми F11 для полного экрана или Esc для выхода. Если
-          картинка застыла, нажми на FPS и выбери «Обновить изображение». Для резервного канала
-          используй «Переподключиться».
+          мыши и клавиатуры. Кнопка с клавиатурой отправляет системные сочетания (Win+D, Alt+Tab,
+          Ctrl+Shift+Esc и др.), кнопка со скрепкой управляет синхронизацией буфера обмена, а значок
+          динамика включает или выключает звук. При нескольких мониторах можно переключать экран
+          прямо в верхней панели. Окно можно свернуть в системный трей; для управления окнами,
+          открытыми от администратора, используй кнопку «От администратора» слева.
         </p>
       </details>
     </dialog>

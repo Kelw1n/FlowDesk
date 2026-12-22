@@ -18,6 +18,7 @@ async function release() {
       'files.cjs',
       'transfer.js',
       'quick.cjs',
+      'device.cjs',
       'index.html',
       'assets/flowdesk.png',
       'style.css',

@@ -25,6 +25,7 @@ async function pack(source, output) {
     'files.cjs',
     'input.cjs',
     'quick.cjs',
+    'device.cjs',
     'deps.cjs',
     'transfer.js',
     'index.html',

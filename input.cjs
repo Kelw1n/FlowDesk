@@ -42,14 +42,107 @@ for (const [k, v] of Object.entries({
 function nativeSend() {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('Для управления нужна Windows x64');
-  const user = require('./deps.cjs')('koffi').load('user32.dll');
+  const koffi = require('./deps.cjs')('koffi');
+  const user = koffi.load('user32.dll');
   const send = user.func('unsigned int SendInput(unsigned int count, const void *inputs, int size)');
-  return (b) => send(1, b, 40) === 1;
+  const writer = (b) => {
+    const flags = b.readUInt32LE(20);
+    const moveMask = flags & 0xc001;
+    if (b.readUInt32LE(0) === 0 && (flags & 0x8001) === 0x8001 && (flags & 0x007e) !== 0) {
+      const pair = Buffer.alloc(80);
+      b.copy(pair, 8, 8, 16);
+      pair.writeUInt32LE(moveMask, 20);
+      pair.writeUInt32LE(flags & ~0xc001, 60);
+      return send(2, pair, 40) === 2;
+    }
+    return send(1, b, 40) === 1;
+  };
+  try {
+    const kernel = koffi.load('kernel32.dll');
+    const getForeground = user.func('void *GetForegroundWindow()');
+    const getWindowPid = user.func(
+      'unsigned int GetWindowThreadProcessId(void *hwnd, void *pid)',
+    );
+    const openProcess = kernel.func(
+      'void *OpenProcess(uint32_t access, int inherit, uint32_t pid)',
+    );
+    const closeHandle = kernel.func('int CloseHandle(void *handle)');
+    const getLastError = kernel.func('uint32_t GetLastError()');
+    const pidBuf = new Uint32Array(1);
+    writer.elevated = () => {
+      try {
+        const hwnd = getForeground();
+        if (!hwnd) return false;
+        pidBuf[0] = 0;
+        getWindowPid(hwnd, pidBuf);
+        const pid = pidBuf[0];
+        if (!pid || pid === process.pid) return false;
+        const handle = openProcess(0x0400, 0, pid);
+        if (handle) {
+          closeHandle(handle);
+          return false;
+        }
+        return getLastError() === 5;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    writer.elevated = () => false;
+  }
+  return writer;
+}
+function isAdmin() {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return false;
+  try {
+    const shell = require('./deps.cjs')('koffi').load('shell32.dll');
+    const check = shell.func('int IsUserAnAdmin()');
+    return Boolean(check());
+  } catch {
+    return false;
+  }
+}
+function relaunchAsAdmin(file, params = '', dir = '') {
+  if (process.platform !== 'win32' || process.arch !== 'x64' || !file) return false;
+  try {
+    const shell = require('./deps.cjs')('koffi').load('shell32.dll');
+    const exec = shell.func('__stdcall', 'ShellExecuteW', 'intptr_t', [
+      'void *',
+      'str16',
+      'str16',
+      'str16',
+      'str16',
+      'int',
+    ]);
+    const res = exec(null, 'runas', file, params || null, dir || null, 1);
+    return Number(res) > 32;
+  } catch {
+    return false;
+  }
 }
 function controller(write = nativeSend()) {
   const held = new Set(),
     buttons = new Set();
   const mouseFlags = [2, 32, 8];
+  let region = null;
+  function setRegion(next) {
+    if (!next) {
+      region = null;
+      return;
+    }
+    if (
+      [next.x, next.y, next.width, next.height].every((v) => Number.isFinite(v)) &&
+      next.width > 0 &&
+      next.height > 0
+    ) {
+      region = {
+        x: Math.min(1, Math.max(0, next.x)),
+        y: Math.min(1, Math.max(0, next.y)),
+        width: Math.min(1, Math.max(0.01, next.width)),
+        height: Math.min(1, Math.max(0.01, next.height)),
+      };
+    }
+  }
   function key(code, down) {
     const scan = keys.get(code);
     if (!scan || (!down && !held.has(code))) return;
@@ -62,9 +155,17 @@ function controller(write = nativeSend()) {
   function mouse(flags, x, y, delta = 0) {
     const b = Buffer.alloc(40);
     if (x !== undefined) {
-      b.writeInt32LE(Math.round(x * 65535), 8);
-      b.writeInt32LE(Math.round(y * 65535), 12);
-      flags |= 0x8001;
+      if (region) {
+        const mx = Math.min(1, Math.max(0, region.x + x * region.width));
+        const my = Math.min(1, Math.max(0, region.y + y * region.height));
+        b.writeInt32LE(Math.round(mx * 65535), 8);
+        b.writeInt32LE(Math.round(my * 65535), 12);
+        flags |= 0xc001;
+      } else {
+        b.writeInt32LE(Math.round(x * 65535), 8);
+        b.writeInt32LE(Math.round(y * 65535), 12);
+        flags |= 0x8001;
+      }
     }
     b.writeInt32LE(delta, 16);
     b.writeUInt32LE(flags, 20);
@@ -90,9 +191,19 @@ function controller(write = nativeSend()) {
       typeof down === 'boolean' &&
       (down || buttons.has(i))
     ) {
-      if (mouse(mouseFlags[i] << (down ? 0 : 1), x, y)) down ? buttons.add(i) : buttons.delete(i);
+      const ok = mouse(mouseFlags[i] << (down ? 0 : 1), x, y);
+      if (down) {
+        if (ok) buttons.add(i);
+      } else {
+        buttons.delete(i);
+      }
     }
   }
-  return { input, release };
+  return {
+    input,
+    release,
+    setRegion,
+    elevated: typeof write.elevated === 'function' ? write.elevated : () => false,
+  };
 }
-module.exports = { controller };
+module.exports = { controller, isAdmin, relaunchAsAdmin };

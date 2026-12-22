@@ -113,6 +113,31 @@ test('Windows x64 INPUT layout, coordinates, scan codes and release', () => {
   assert.equal(out[1].readUInt32LE(20), 0x8003);
   assert.equal(out[2].readUInt32LE(12), 11);
   assert.equal(out[3].readUInt32LE(20), 4);
+  assert.equal(c.elevated(), false);
+  let allow = true,
+    releases = 0;
+  const sticky = controller((b) => {
+    if (allow && b.readUInt32LE(20) === 4) releases++;
+    return allow;
+  });
+  sticky.input({ t: 'button', x: 0.5, y: 0.5, i: 0, down: true });
+  allow = false;
+  sticky.input({ t: 'button', x: 0.5, y: 0.5, i: 0, down: false });
+  allow = true;
+  sticky.release();
+  assert.equal(releases, 0);
+  const mapped = [];
+  const multi = controller((b) => {
+    mapped.push(b);
+    return true;
+  });
+  multi.setRegion({ x: 0.5, y: 0, width: 0.5, height: 1 });
+  multi.input({ t: 'button', x: 0.5, y: 0.5, i: 0, down: true });
+  assert.equal(mapped[0].readUInt32LE(20), 0xc003);
+  assert.equal(mapped[0].readInt32LE(8), Math.round(0.75 * 65535));
+  multi.setRegion(null);
+  multi.input({ t: 'button', x: 0.5, y: 0.5, i: 0, down: false });
+  assert.equal(mapped[1].readUInt32LE(20), 0x8005);
 });
 test('Cloudflare adapter exposes only temporary credentials and approved TURN addresses', async () => {
   const { cloudflare } = require('../server/turn.cjs');

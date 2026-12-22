@@ -89,7 +89,7 @@ class Link extends EventEmitter {
     const WebSocket = require('./deps.cjs')('ws');
     const ws = (this.ws = new WebSocket(this.url, {
       ...(this.local ? { agent: false, family: 4 } : {}),
-      handshakeTimeout: this.quick && !this.local ? 12000 : 6500,
+      handshakeTimeout: this.quick && !this.local ? 15000 : 6500,
       perMessageDeflate: false,
       maxPayload: 65536,
     }));
@@ -110,13 +110,21 @@ class Link extends EventEmitter {
       clearInterval(watch);
       this.channel = null;
       if (this.closed) return;
-      if (this.quick && !this.established && (code === 4004 || code === 4009 || code === 4003))
+      if (this.quick && !this.established && (code === 4004 || code === 4009 || code === 4003)) {
+        if (code === 4004 && this.tries < 2) {
+          this.emit('state', 'Ищу компьютер… Повторяю подключение…');
+          const delay = 1200 * (this.tries + 1);
+          this.tries++;
+          this.retry = setTimeout(() => this.connect(), delay);
+          return;
+        }
         return this.emit(
           'fatal',
           code === 4009
             ? 'Этот ID занят. Попроси владельца создать новый.'
             : 'ID не найден. Проверь цифры и срок действия.',
         );
+      }
       if (code === 4003)
         return this.emit(
           'fatal',
@@ -171,11 +179,15 @@ class Link extends EventEmitter {
             this.remoteKey = remote;
             this.check = keys.check;
             secret = keys.secret;
-            if (!this.local)
-              this.ice = [
+            if (!this.local) {
+              const fallback = [
                 { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
                 { urls: 'stun:stun.cloudflare.com:3478' },
+                { urls: 'stun:stun.cloudflare.com:443' },
               ];
+              this.ice = this.ice.length ? [...this.ice, ...fallback] : fallback;
+            }
           }
           this.channel = box(secret, this.role, ...nonces);
           this.send({ t: 'hello' });

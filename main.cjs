@@ -11,6 +11,9 @@ const {
   globalShortcut,
   powerMonitor,
   powerSaveBlocker,
+  Tray,
+  Menu,
+  nativeImage,
 } = require('electron');
 const path = require('node:path');
 const updater = require('./updates.cjs');
@@ -51,10 +54,27 @@ ipcMain.on('downloadPage', (e) => {
 });
 const os = require('node:os');
 const quick = require('./quick.cjs');
+const device = require('./device.cjs');
 const { Link, privateIP, address, token, roomId, parseInvite } = require('./signal.cjs');
 const exchange = require('./exchange.cjs');
-const { controller } = require('./input.cjs');
+const { controller, isAdmin, relaunchAsAdmin } = require('./input.cjs');
+const adminMode = isAdmin();
+let deviceStore;
+function getDevice() {
+  if (deviceStore) return deviceStore;
+  try {
+    if (typeof app.getPath === 'function') {
+      deviceStore = device.open(app.getPath('userData'));
+      return deviceStore;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 let win,
+  tray,
+  minimizeToTray = true,
   active,
   keyboard,
   hotkey = false,
@@ -63,6 +83,202 @@ const shortcut = 'CommandOrControl+Alt+Shift+F12';
 const post = (t, data = {}) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', { t, ...data });
 };
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible()) win.show();
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  updateTray();
+}
+function hideToTray() {
+  if (!win || win.isDestroyed() || !tray) return;
+  win.hide();
+  updateTray();
+}
+function updateTray() {
+  if (!tray || !Menu || !win || win.isDestroyed()) return;
+  tray.setToolTip(win.getTitle() || 'FlowDesk');
+  const items = [
+    {
+      label: win.isVisible() ? 'Свернуть в трей' : 'Открыть FlowDesk',
+      click: () => (win.isVisible() ? hideToTray() : showWindow()),
+    },
+    { type: 'separator' },
+  ];
+  if (active?.role === 'host' && active.allowed && active.live) {
+    items.push({
+      label: active.paused ? 'Продолжить показ' : 'Приостановить показ',
+      click: () => pause(),
+    });
+  }
+  if (active) {
+    items.push({ label: 'Завершить сеанс', click: () => stop() });
+    items.push({ type: 'separator' });
+  }
+  items.push({
+    label: 'Сворачивать в трей',
+    type: 'checkbox',
+    checked: minimizeToTray,
+    click: (item) => {
+      minimizeToTray = item.checked;
+      post('trayMode', { enabled: minimizeToTray });
+      updateTray();
+    },
+  });
+  if (!adminMode && process.platform === 'win32') {
+    items.push({
+      label: 'Перезапустить от администратора',
+      click: () => void triggerAdminRelaunch(),
+    });
+  }
+  items.push({ type: 'separator' });
+  items.push({
+    label: 'Выход',
+    click: () => {
+      stop();
+      tray?.destroy();
+      tray = null;
+      app.quit();
+    },
+  });
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+function setTitle(title) {
+  if (win && !win.isDestroyed()) {
+    win.setTitle(title);
+    updateTray();
+  }
+}
+function displaysList() {
+  if (!screen?.getAllDisplays) return [];
+  const primaryId = screen.getPrimaryDisplay().id;
+  const list = screen.getAllDisplays();
+  return list.map((d, i) => {
+    const px = Math.round(d.size.width * d.scaleFactor) + ' × ' + Math.round(d.size.height * d.scaleFactor);
+    const label = d.label || 'Монитор ' + (i + 1);
+    return {
+      id: d.id,
+      primary: d.id === primaryId,
+      name: label + (d.id === primaryId ? ' (основной)' : ''),
+      size: px,
+    };
+  });
+}
+function computeInputRegion(displayId) {
+  if (!screen?.getAllDisplays) return null;
+  const primary = screen.getPrimaryDisplay();
+  const list = screen.getAllDisplays();
+  const target = list.find((d) => d.id === displayId) || primary;
+  if (target.id === primary.id) return null;
+  const toRect = (d) => {
+    if (typeof screen.dipToScreenRect === 'function') {
+      try {
+        return screen.dipToScreenRect(null, d.bounds);
+      } catch {
+        // Fallback below.
+      }
+    }
+    return {
+      x: Math.round(d.bounds.x * d.scaleFactor),
+      y: Math.round(d.bounds.y * d.scaleFactor),
+      width: Math.round(d.bounds.width * d.scaleFactor),
+      height: Math.round(d.bounds.height * d.scaleFactor),
+    };
+  };
+  const rects = list.map((d) => ({ id: d.id, r: toRect(d) }));
+  const t = rects.find((e) => e.id === target.id)?.r;
+  if (!t) return null;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const { r } of rects) {
+    minX = Math.min(minX, r.x);
+    minY = Math.min(minY, r.y);
+    maxX = Math.max(maxX, r.x + r.width);
+    maxY = Math.max(maxY, r.y + r.height);
+  }
+  const totalW = maxX - minX;
+  const totalH = maxY - minY;
+  if (totalW <= 0 || totalH <= 0) return null;
+  return {
+    x: (t.x - minX) / totalW,
+    y: (t.y - minY) / totalH,
+    width: t.width / totalW,
+    height: t.height / totalH,
+  };
+}
+function applySessionDisplay(s, displayId) {
+  if (!screen?.getAllDisplays) return undefined;
+  const list = screen.getAllDisplays();
+  const chosen = list.find((d) => d.id === Number(displayId)) || screen.getPrimaryDisplay();
+  s.displayId = chosen.id;
+  s.primary = screen.getPrimaryDisplay().id;
+  keyboard?.setRegion?.(computeInputRegion(s.displayId));
+  return s.displayId;
+}
+function stopClipWatch(s) {
+  if (s?.clipTimer) {
+    clearInterval(s.clipTimer);
+    s.clipTimer = null;
+  }
+}
+function syncClipWatch(s) {
+  stopClipWatch(s);
+  if (!s || active !== s || !s.live || s.paused || !s.clipboard) return;
+  try {
+    const initial = clipboard.readText();
+    if (typeof initial === 'string') s.lastClip = initial;
+    else Promise.resolve(initial).then((t) => { if (active === s && typeof t === 'string') s.lastClip = t; }).catch(() => {});
+  } catch {
+    s.lastClip = '';
+  }
+  if (typeof setInterval !== 'function') return;
+  s.clipTimer = setInterval(async () => {
+    if (active !== s || !s.live || s.paused || !s.clipboard) return;
+    try {
+      const text = await clipboard.readText();
+      if (
+        typeof text !== 'string' ||
+        !text.length ||
+        text.length > 32000 ||
+        text === s.lastClip ||
+        (s.invite && text === s.invite)
+      )
+        return;
+      s.lastClip = text;
+      post('clipOut', { text });
+    } catch {
+      // Clipboard may be locked transiently by another app.
+    }
+  }, 900);
+}
+async function triggerAdminRelaunch() {
+  if (adminMode || process.platform !== 'win32') return { ok: false };
+  stop();
+  const launcher = process.env.PORTABLE_EXECUTABLE_FILE;
+  const target =
+    launcher && path.isAbsolute(launcher) && /\.exe$/i.test(launcher) ? launcher : process.execPath;
+  const params = target === process.execPath && !app.isPackaged ? JSON.stringify(app.getAppPath()) : '';
+  try {
+    app.releaseSingleInstanceLock?.();
+  } catch {
+    // Ignore if lock was never acquired.
+  }
+  const launched = relaunchAsAdmin(target, params, path.dirname(target));
+  if (launched) {
+    tray?.destroy();
+    tray = null;
+    app.exit(0);
+    return { ok: true };
+  }
+  try {
+    app.requestSingleInstanceLock?.();
+  } catch {
+    // Best-effort re-acquire after UAC cancellation.
+  }
+  return { ok: false, canceled: true };
+}
 function addresses() {
   return adapters().map((entry) => entry.ip);
 }
@@ -73,7 +289,7 @@ function adapters() {
       for (const { address: ip, internal } of list || []) {
         if (internal || !privateIP(ip) || choices.has(ip)) continue;
         const virtual =
-          /vpn|virtual|vethernet|wsl|docker|tailscale|wireguard|vmware|zerotier|tunnel|wintun/i.test(
+          /vpn|virtual|vethernet|wsl|docker|tailscale|wireguard|vmware|zerotier|tunnel|wintun|radmin|hamachi|amnezia|awg|vbox|virtualbox|hyper-v|clash|mihomo|sing-box|nekoray|outline|tap-windows|nordlynx|proton/i.test(
             name,
           );
         const rank = ip.startsWith('169.254.') ? 3 : virtual || ip.startsWith('100.') ? 2 : 1;
@@ -99,10 +315,13 @@ function pause() {
   const s = active;
   if (s?.role !== 'host' || !s.allowed || !s.live) return;
   s.paused = !s.paused;
-  if (s.paused) void cancelFile(s);
+  if (s.paused) {
+    void cancelFile(s);
+    stopClipWatch(s);
+  } else syncClipWatch(s);
   keyboard?.release();
   post('privacy', { paused: s.paused });
-  win.setTitle(
+  setTitle(
     s.paused
       ? 'FlowDesk • Показ на паузе'
       : 'FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'),
@@ -110,7 +329,10 @@ function pause() {
 }
 function reset(s) {
   void cancelFile(s);
+  stopClipWatch(s);
   s.paused = false;
+  s.uipiBlocked = false;
+  s.uipiCheckedAt = 0;
   clearTimeout(s.dialTimer);
   clearTimeout(s.directTimer);
   s.prompt?.abort();
@@ -125,6 +347,7 @@ function reset(s) {
   s.pending = null;
   s.resume = null;
   keyboard?.release();
+  keyboard?.setRegion?.(null);
   if (s.block !== undefined) {
     powerSaveBlocker.stop(s.block);
     s.block = undefined;
@@ -141,16 +364,16 @@ function stop(reason = '', notify = true) {
   s.local?.close(180);
   if (win && !win.isDestroyed()) {
     win.setFullScreen(false);
-    win.setTitle('FlowDesk');
+    setTitle('FlowDesk');
     post('end', { reason });
   }
 }
 function peerEnded(s) {
   if (active !== s) return;
-  if (s.role === 'host' && s.own) {
+  if (s.role === 'host' && (s.own || s.permanent)) {
     reset(s);
-    win.setTitle('FlowDesk • Личный доступ включён');
-    post('waiting', { own: true });
+    setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
+    post('waiting', { own: s.own, permanent: s.permanent, code: s.quick ? s.secret : null });
   } else stop('Сеанс завершён', false);
 }
 function grace(s) {
@@ -162,31 +385,39 @@ function grace(s) {
     }
   }, 45000);
 }
-async function confirmAccess(s, code) {
-  if (win.isMinimized()) win.restore();
-  win.show();
+async function confirmAccess(s, code, peer = null) {
+  showWindow();
+  win.flashFrame(true);
   const prompt = new AbortController();
   s.prompt?.abort();
   s.prompt = prompt;
-  const { response } = await dialog.showMessageBox(win, {
-    type: 'question',
-    title: 'FlowDesk',
-    message: 'Разрешить подключение?',
-    detail:
-      'Сверь номер с собеседником — ' +
-      code +
-      '.\nОн получит ' +
-      (s.control ? 'доступ к экрану, мыши и клавиатуре.' : 'только просмотр экрана.') +
-      '\nПри несовпадении номера отклони запрос.',
-    buttons: ['Отклонить', 'Разрешить'],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
-    signal: prompt.signal,
-  });
-  if (prompt !== s.prompt) return false;
-  s.prompt = null;
-  return response === 1;
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: 'FlowDesk',
+      message: 'Разрешить подключение?',
+      detail:
+        (peer ? 'Устройство: ' + peer.name + '\n' : '') +
+        'Сверь номер с собеседником — ' +
+        code +
+        '.\nОн получит ' +
+        (s.control ? 'доступ к экрану, мыши и клавиатуре.' : 'только просмотр экрана.') +
+        '\nПри несовпадении номера отклони запрос.',
+      buttons: peer
+        ? ['Отклонить', 'Разрешить один раз', 'Запомнить и разрешить']
+        : ['Отклонить', 'Разрешить'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      signal: prompt.signal,
+    });
+    if (prompt !== s.prompt) return 'deny';
+    s.prompt = null;
+    if (peer && response === 2) return 'trust';
+    return response === 1 ? 'allow' : 'deny';
+  } finally {
+    if (win && !win.isDestroyed()) win.flashFrame(false);
+  }
 }
 function directStart(s, o) {
   s.manual = true;
@@ -194,13 +425,14 @@ function directStart(s, o) {
     control: s.control,
     ice: [
       { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.cloudflare.com:443' },
     ],
   };
   if (s.role === 'host') {
     s.id = exchange.newId();
-    win.setTitle('FlowDesk • Подготовка приглашения');
+    setTitle('FlowDesk • Подготовка приглашения');
   } else {
     s.offer = o.invite.trim();
     const offer = exchange.unpack('offer', s.offer);
@@ -221,17 +453,17 @@ async function acceptDirect(s, code) {
     if (reply.id !== s.id || reply.control !== s.control)
       throw Error('Ответ относится к другому приглашению.');
     s.pending = true;
-    const ok = await confirmAccess(s, exchange.number(s.invite, code));
+    const decision = await confirmAccess(s, exchange.number(s.invite, code));
     if (active !== s) return;
     s.pending = false;
-    if (!ok) {
+    if (decision === 'deny') {
       stop('Запрос отклонён');
       return;
     }
     uncopy(s);
     s.allowed = true;
     s.block = powerSaveBlocker.start('prevent-app-suspension');
-    win.setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
+    setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
     clearTimeout(s.deadline);
     const offer = exchange.unpack('offer', s.invite);
     s.directPhase = 'route';
@@ -260,20 +492,28 @@ async function request(s, msg) {
   }
   const pending = (s.pending = Symbol());
   const epoch = s.epoch;
-  if (!s.allowed && !s.own) {
-    const granted = await confirmAccess(
+  const store = getDevice();
+  const verified =
+    s.quick && s.link?.check ? store?.verifyProof(msg, s.secret, s.link.check) || { valid: false } : null;
+  const trusted = verified?.valid ? store?.isTrusted(verified.key) : null;
+  if (!s.allowed && !s.own && !trusted) {
+    const decision = await confirmAccess(
       s,
       s.quick ? s.link.check : msg.resume.slice(0, 6).toUpperCase(),
+      verified?.valid ? verified : null,
     );
     if (active !== s || s.pending !== pending) return;
     if (epoch !== s.epoch) {
       s.pending = null;
       return;
     }
-    if (!granted) {
+    if (decision === 'deny') {
       s.link.send({ t: 'deny' });
       stop('Запрос отклонён', false);
       return;
+    }
+    if (decision === 'trust' && verified?.valid && store) {
+      post('device', store.trustPeer(verified.key, verified.name));
     }
   }
   s.pending = null;
@@ -288,8 +528,18 @@ async function request(s, msg) {
   void cancelFile(s);
   if (s.block === undefined) s.block = powerSaveBlocker.start('prevent-app-suspension');
   grace(s);
-  win.setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
-  post('capture', { ice: s.ice, control: s.control, mode: msg.mode, paused: !!s.paused });
+  setTitle('FlowDesk • ' + (s.control ? 'Удалённое управление' : 'Показ экрана'));
+  post('capture', {
+    ice: s.ice,
+    control: s.control,
+    mode: msg.mode,
+    paused: !!s.paused,
+    audio: !!s.audio,
+    clipboard: !!s.clipboard,
+    displayId: s.displayId,
+    displays: displaysList(),
+    deviceName: store?.info().name || os.hostname(),
+  });
 }
 function attach(s) {
   const link = (s.link = new Link({
@@ -308,7 +558,7 @@ function attach(s) {
     s.dialTimer = setTimeout(() => {
       if (active === s && !link.established)
         stop('Сервис ID недоступен. Выбери локальную сеть или подключение по двум кодам.');
-    }, 23000);
+    }, 30000);
   }
   if (target && s.role === 'view') {
     post('status', { text: 'Подключаюсь к компьютеру…', detail: target });
@@ -321,7 +571,12 @@ function attach(s) {
     if (active !== s) return;
     clearTimeout(s.dialTimer);
     if (s.role === 'host' && !s.allowed)
-      post('waiting', { own: s.own, expires: s.expires, code: s.quick ? s.secret : null });
+      post('waiting', {
+        own: s.own,
+        permanent: s.permanent,
+        expires: s.expires,
+        code: s.quick ? s.secret : null,
+      });
     else if (!s.live)
       post('status', {
         text: target ? 'Связь установлена. Сверяю приглашение…' : 'Сервер доступен, жду второй ПК…',
@@ -359,7 +614,12 @@ function attach(s) {
     s.bound = false;
     s.pending = null;
     if (s.role === 'host' && !s.allowed)
-      return post('waiting', { own: s.own, expires: s.expires, code: s.quick ? s.secret : null });
+      return post('waiting', {
+        own: s.own,
+        permanent: s.permanent,
+        expires: s.expires,
+        code: s.quick ? s.secret : null,
+      });
     post('status', { text: 'Жду повторного подключения…' });
   });
   link.on('pair', (ice) => {
@@ -370,7 +630,13 @@ function attach(s) {
     s.ice = ice;
     if (s.role === 'view') {
       if (s.quick) link.pinned = link.remoteKey;
-      post('paired', { ice, check: s.quick ? link.check : null, signalOnly: s.quick && !target });
+      const proof = s.quick && !target ? getDevice()?.signProof(s.secret, link.check) : null;
+      post('paired', {
+        ice,
+        check: s.quick ? link.check : null,
+        signalOnly: s.quick && !target,
+        proof,
+      });
     }
   });
   link.on('data', (msg) => {
@@ -395,6 +661,8 @@ async function start(o) {
       s.quick = o.network === 'id' || o.network === 'localId';
       s.own = !s.quick && !o.manual && o.own === true;
       s.control = o.control === true;
+      s.audio = o.audio === true && process.platform === 'win32' && !o.manual;
+      s.clipboard = o.clipboard === true;
       if (s.control && !keyboard) {
         try {
           keyboard = controller();
@@ -402,6 +670,7 @@ async function start(o) {
           throw Error('Модуль ввода недоступен. Скачай свежий FlowDesk.exe или отключи управление.');
         }
       }
+      applySessionDisplay(s, o.displayId);
       if (o.manual) return directStart(s, o);
       if (s.own) {
         const { response } = await dialog.showMessageBox(win, {
@@ -426,7 +695,9 @@ async function start(o) {
       s.secret = token();
       if (o.network === 'id') {
         s.url = quick.endpoint;
-        s.secret = quick.internetId();
+        s.permanent = o.ephemeral !== true;
+        const store = s.permanent ? getDevice() : null;
+        s.secret = store ? store.info().id : quick.internetId();
       } else if (o.internet) {
         s.url = address(o.url.trim());
         if (!s.url.startsWith('wss://') || o.key.length < 24)
@@ -450,14 +721,14 @@ async function start(o) {
         s.local = local;
       }
       s.invite = s.quick ? s.secret : 'FD1|' + s.url + '|' + s.secret;
-      if (!s.own) {
+      if (!s.own && !s.permanent) {
         s.expires = Date.now() + 600000;
         s.deadline = setTimeout(() => {
           if (active === s) stop('Срок приглашения истёк');
         }, 600000);
       }
 
-      win.setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
+      setTitle(s.own ? 'FlowDesk • Личный доступ включён' : 'FlowDesk • Ожидание');
     } else if (o.role === 'view') {
       if (o.invite.startsWith('FD2.')) return directStart(s, o);
       Object.assign(s, /^[0-9 -]+$/.test(o.invite) ? quick.parseId(o.invite) : parseInvite(o.invite));
@@ -487,8 +758,86 @@ function displaySize() {
 }
 ipcMain.handle(
   'init',
-  (e) => valid(e) && { ips: adapters(), hotkey, pauseKey, appVersion, display: displaySize() },
+  (e) =>
+    valid(e) && {
+      ips: adapters(),
+      hotkey,
+      pauseKey,
+      appVersion,
+      display: displaySize(),
+      displays: displaysList(),
+      isAdmin: adminMode,
+      canElevate: process.platform === 'win32' && !adminMode,
+      device: getDevice()?.info() || null,
+    },
 );
+ipcMain.handle('relaunchAdmin', (e) => (valid(e) ? triggerAdminRelaunch() : { ok: false }));
+ipcMain.handle('setDisplay', (e, displayId) => {
+  if (!valid(e) || active?.role !== 'host') return null;
+  const activeId = applySessionDisplay(active, displayId);
+  return { activeId, displays: displaysList() };
+});
+ipcMain.on('setClipboard', (e, enabled) => {
+  if (valid(e) && active) {
+    active.clipboard = !!enabled;
+    syncClipWatch(active);
+  }
+});
+ipcMain.on('clipIn', (e, text) => {
+  if (
+    !valid(e) ||
+    !active?.live ||
+    active.paused ||
+    !active.clipboard ||
+    typeof text !== 'string' ||
+    !text.length ||
+    text.length > 32000
+  )
+    return;
+  active.lastClip = text;
+  try {
+    clipboard.writeText(text);
+  } catch {
+    // Ignore locked clipboard.
+  }
+});
+ipcMain.handle('copyDeviceId', async (e) => {
+  if (!valid(e)) return false;
+  const info = getDevice()?.info();
+  if (!info?.id) return false;
+  try {
+    await clipboard.writeText(info.id.replace(/(\d{3})(?=\d)/g, '$1 '));
+    return true;
+  } catch {
+    return false;
+  }
+});
+ipcMain.handle('deviceRegenerate', (e) => {
+  if (!valid(e)) return null;
+  if (active) return { error: 'Сначала заверши текущий сеанс' };
+  const store = getDevice();
+  return store ? { device: store.regenerateId() } : null;
+});
+ipcMain.handle('deviceRename', (e, name) => {
+  if (!valid(e)) return null;
+  const store = getDevice();
+  return store ? { device: store.setName(name) } : null;
+});
+ipcMain.handle('contactSave', (e, entry) => {
+  if (!valid(e)) return null;
+  const store = getDevice();
+  return store ? { device: store.saveContact(entry) } : null;
+});
+ipcMain.handle('contactDelete', (e, id) => {
+  if (!valid(e)) return null;
+  const store = getDevice();
+  return store ? { device: store.removeContact(id) } : null;
+});
+ipcMain.handle('untrustPeer', (e, key) => {
+  if (!valid(e)) return null;
+  const store = getDevice();
+  return store ? { device: store.untrustPeer(key) } : null;
+});
 // Return only the expected FlowDesk code. Never expose a general clipboard reader.
 ipcMain.handle('pasteCode', async (e, field) => {
   if (!valid(e) || !win.isFocused()) return '';
@@ -541,6 +890,15 @@ ipcMain.handle('copy', async (e) => {
 });
 ipcMain.on('stop', (e) => {
   if (valid(e)) stop();
+});
+ipcMain.on('tray', (e) => {
+  if (valid(e)) hideToTray();
+});
+ipcMain.on('trayMode', (e, enabled) => {
+  if (valid(e) && typeof enabled === 'boolean') {
+    minimizeToTray = enabled;
+    updateTray();
+  }
 });
 ipcMain.on('theme', (e, mode) => {
   if (valid(e) && (mode === 'light' || mode === 'dark'))
@@ -654,8 +1012,21 @@ ipcMain.on('input', (e, m) => {
     active.live &&
     !active.paused &&
     !active.filePrompt
-  )
+  ) {
     keyboard?.input(m);
+    if (
+      (m?.t === 'button' || m?.t === 'key') &&
+      m.down &&
+      Date.now() - (active.uipiCheckedAt || 0) > 800
+    ) {
+      active.uipiCheckedAt = Date.now();
+      const blocked = !!keyboard?.elevated?.();
+      if (blocked !== !!active.uipiBlocked) {
+        active.uipiBlocked = blocked;
+        post('uipi', { blocked });
+      }
+    }
+  }
 });
 ipcMain.on('guestLeft', (e) => {
   const s = active;
@@ -675,22 +1046,29 @@ ipcMain.on('live', (e, ok) => {
     if (s.manual) uncopy(s);
     s.grace = null;
     clearTimeout(s.deadline);
+    if (s.role === 'view' && s.quick && /^\d{9}$/.test(s.secret)) {
+      const store = getDevice();
+      if (store) post('device', store.saveContact({ id: s.secret, touchOnly: true }));
+    }
+    syncClipWatch(s);
+    updateTray();
   } else {
     keyboard?.release();
+    stopClipWatch(s);
     void cancelFile(s);
     grace(s);
   }
 });
 app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('io.github.kelw1n.flowdesk');
-  require('electron').nativeTheme.themeSource = 'light';
+  require('electron').nativeTheme.themeSource = 'dark';
   win = new BrowserWindow({
     icon: path.join(__dirname, 'assets', 'flowdesk.png'),
     width: 1000,
     height: 684,
     minWidth: 850,
     minHeight: 630,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#1a1b1e',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -702,6 +1080,21 @@ app.whenReady().then(() => {
     },
   });
   win.removeMenu();
+  if (Tray && Menu && nativeImage) {
+    const trayIcon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'flowdesk.png'));
+    tray = new Tray(trayIcon);
+    tray.on('click', showWindow);
+    tray.on('double-click', showWindow);
+    updateTray();
+  }
+  win.on('minimize', (e) => {
+    if (minimizeToTray && tray) {
+      e.preventDefault();
+      hideToTray();
+    }
+  });
+  win.on('show', updateTray);
+  win.on('hide', updateTray);
   win.on('enter-full-screen', () => post('fullscreen', { enabled: true }));
   win.on('leave-full-screen', () => post('fullscreen', { enabled: false }));
   const wc = win.webContents;
@@ -721,17 +1114,28 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(p === 'display-capture'));
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
     const s = active;
-    if (!s?.allowed || req.frame !== wc.mainFrame || req.audioRequested) return cb(null);
+    const allowAudio = req.audioRequested && s?.audio === true && process.platform === 'win32';
+    if (!s?.allowed || req.frame !== wc.mainFrame || (req.audioRequested && !allowAudio))
+      return cb(null);
     try {
+      const displays = screen.getAllDisplays();
+      const target = displays.find((d) => d.id === s.displayId) || screen.getPrimaryDisplay();
+      s.displayId = target.id;
       s.primary = screen.getPrimaryDisplay().id;
-      const primary = String(s.primary);
+      const targetKey = String(target.id);
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: 0, height: 0 },
       });
+      const targetIndex = Math.max(
+        0,
+        displays.findIndex((d) => d.id === target.id),
+      );
       const video =
-        sources.find((v) => v.display_id === primary) || (sources.length === 1 ? sources[0] : null);
-      cb(active === s && s.allowed && video ? { video } : null);
+        sources.find((v) => v.display_id === targetKey) || sources[targetIndex] || sources[0] || null;
+      if (active === s && s.allowed && video) {
+        cb(allowAudio ? { video, audio: 'loopback' } : { video });
+      } else cb(null);
     } catch {
       cb(null);
     }
@@ -740,19 +1144,23 @@ app.whenReady().then(() => {
   hotkey = globalShortcut.register(shortcut, () => stop('Доступ отключён горячей клавишей'));
   for (const name of ['lock-screen', 'suspend'])
     powerMonitor.on(name, () => stop('Доступ отключён при блокировке или переходе в сон'));
-  screen.on('display-metrics-changed', () => {
-    post('display', { display: displaySize() });
-    if (
-      active?.allowed &&
-      active.primary !== undefined &&
-      screen.getPrimaryDisplay().id !== active.primary
-    )
-      stop('Изменился основной экран');
+  const onDisplaysChanged = () => {
+    const list = displaysList();
+    post('display', { display: displaySize(), displays: list });
+    if (active?.role === 'host' && active.allowed) {
+      const stillPresent = list.some((d) => d.id === active.displayId);
+      if (!stillPresent) stop('Отключён выбранный экран');
+      else keyboard?.setRegion?.(computeInputRegion(active.displayId));
+    }
+  };
+  screen.on('display-metrics-changed', onDisplaysChanged);
+  screen.on('display-added', onDisplaysChanged);
+  screen.on('display-removed', onDisplaysChanged);
+  win.on('close', () => {
+    stop();
+    tray?.destroy();
+    tray = null;
   });
-  screen.on('display-removed', () => {
-    if (active?.allowed) stop('Изменилась конфигурация экранов');
-  });
-  win.on('close', () => stop());
   wc.once('did-finish-load', () => {
     if (!app.isPackaged || process.platform !== 'win32') return;
     setTimeout(() => {

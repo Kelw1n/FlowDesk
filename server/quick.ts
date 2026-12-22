@@ -1,4 +1,4 @@
-// Railway Bun function. Ephemeral signaling only, no TURN, no files, no storage.
+// Railway Bun function. Ephemeral signaling plus optional Cloudflare TURN credentials.
 type Role = 'host' | 'view';
 type Client = import('bun').ServerWebSocket<{
   ip: string;
@@ -10,6 +10,52 @@ type Client = import('bun').ServerWebSocket<{
   alive: boolean;
 }>;
 type Room = { host?: Client; view?: Client; tag?: string };
+type IceServer = { urls: string[]; username: string; credential: string };
+const turnKeyId = process.env.TURN_KEY_ID || '';
+const turnToken = process.env.TURN_KEY_API_TOKEN || '';
+const turnTtl = Math.min(86400, Math.max(600, Number(process.env.TURN_TTL) || 14400));
+const turnEnabled = /^[a-zA-Z0-9_-]{1,128}$/.test(turnKeyId) && !!turnToken;
+async function issueTurnIce(): Promise<IceServer[]> {
+  if (!turnEnabled) return [];
+  try {
+    const res = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${turnKeyId}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(4500),
+        headers: { Authorization: `Bearer ${turnToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: turnTtl }),
+      },
+    );
+    if (!res.ok) throw Error('TURN HTTP ' + res.status);
+    const data = (await res.json()) as { iceServers?: unknown };
+    if (!Array.isArray(data?.iceServers)) return [];
+    const list: IceServer[] = [];
+    for (const entry of data.iceServers as Array<Record<string, unknown>>) {
+      if (
+        !entry ||
+        typeof entry.username !== 'string' ||
+        !entry.username ||
+        typeof entry.credential !== 'string' ||
+        !entry.credential
+      )
+        continue;
+      const urls = ([] as unknown[])
+        .concat(entry.urls)
+        .filter(
+          (u): u is string =>
+            typeof u === 'string' &&
+            /^turns?:turn\.cloudflare\.com:(3478|5349|443|80)\?transport=(tcp|udp)$/.test(u),
+        );
+      if (urls.length) list.push({ urls, username: entry.username, credential: entry.credential });
+    }
+    return list;
+  } catch {
+    console.warn('TURN unavailable; using direct WebRTC');
+    return [];
+  }
+}
 const rooms = new Map<string, Room>();
 const clients = new Set<Client>();
 const attempts = new Map<string, number>();
@@ -23,7 +69,7 @@ setInterval(() => {
     if (
       !ws.data.alive ||
       (!ws.data.role && Date.now() - ws.data.since > 7000) ||
-      Date.now() - ws.data.since > 4 * 3600000
+      Date.now() - ws.data.since > 24 * 3600000
     ) {
       ws.terminate();
       continue;
@@ -95,10 +141,19 @@ const server = Bun.serve<Client['data']>({
         rooms.set(m.id, room);
         send(ws, { t: 'ready' });
         if (room.host && room.view) {
-          room.tag = crypto.randomUUID().replaceAll('-', '');
-          const pair = { t: 'pair', tag: room.tag, ice: [] };
-          send(room.host, pair);
-          send(room.view, pair);
+          const tag = (room.tag = crypto.randomUUID().replaceAll('-', ''));
+          const peers: [Client, Client] = [room.host, room.view];
+          if (turnEnabled) {
+            void Promise.all([issueTurnIce(), issueTurnIce()]).then((lists) => {
+              if (room.tag !== tag || room.host !== peers[0] || room.view !== peers[1]) return;
+              send(peers[0], { t: 'pair', tag, ice: lists[0] });
+              send(peers[1], { t: 'pair', tag, ice: lists[1] });
+            });
+          } else {
+            const pair = { t: 'pair', tag, ice: [] };
+            send(peers[0], pair);
+            send(peers[1], pair);
+          }
         }
         return;
       }
@@ -115,7 +170,12 @@ const server = Bun.serve<Client['data']>({
       if (!room || room[role] !== ws) return;
       delete room[role];
       delete room.tag;
-      send(room.host || room.view, { t: 'left' });
+      const remaining = room.host || room.view;
+      if (remaining) {
+        remaining.data.count = 0;
+        remaining.data.budget = 512 * 1024;
+        send(remaining, { t: 'left' });
+      }
       if (!room.host && !room.view) rooms.delete(id);
     },
   },

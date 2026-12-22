@@ -34,9 +34,16 @@ $('theme').onclick = () => {
   applyTheme(dark);
   preference('theme', dark ? 'dark' : 'light');
 };
-applyTheme(preference('theme') === 'dark');
+applyTheme(preference('theme') !== 'light');
+$('toTray').onclick = () => api.tray?.();
+api.trayMode?.(preference('minimizeToTray') !== 'false');
 const savedQuality = preference('quality');
 if (Object.hasOwn(modes, savedQuality)) $('quality').value = savedQuality;
+$('shareAudio').checked = preference('shareAudio') === 'true';
+$('shareClipboard').checked = preference('shareClipboard') === 'true';
+$('shareAudio').onchange = () => preference('shareAudio', String($('shareAudio').checked));
+$('shareClipboard').onchange = () =>
+  preference('shareClipboard', String($('shareClipboard').checked));
 let qualityConfirmed = false;
 let frameExpected = 0,
   lastRepair = 0,
@@ -55,7 +62,21 @@ let inputEnabled = true,
   requestedProfile = 'normal',
   tuning = Promise.resolve();
 let quickMode = false,
-  signalOnly = false;
+  signalOnly = false,
+  quickRetry = 0,
+  uipiBlocked = false,
+  deviceInfo = null,
+  displays = [],
+  activeDisplayId,
+  activeTargetId = '',
+  peerProof = null,
+  audioEnabled = false,
+  audioMuted = false,
+  clipboardEnabled = false,
+  remoteClipboardAvailable = false,
+  remoteStream = null,
+  renamingContactId = '',
+  copyIdTimer;
 let manual = false,
   paused = false,
   started = 0,
@@ -226,10 +247,164 @@ function network(reset = false) {
   $('ip').disabled = !list.length;
   $('host').disabled = !['cloud', 'direct', 'id'].includes(v) && !list.length;
 }
+const formatId = (raw) => String(raw || '').replace(/(\d{3})(?=\d)/g, '$1 ');
+function makeEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function makeIcon(symbolId) {
+  if (typeof document.createElementNS !== 'function') return null;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#' + symbolId);
+  svg.appendChild(use);
+  return svg;
+}
+function connectToId(targetId) {
+  if (role) return;
+  $('devicesDialog').close?.();
+  $('invite').value = formatId(targetId);
+  $('invite').type = 'text';
+  start('view');
+}
+function renderDisplays(list = displays, selected = activeDisplayId) {
+  displays = Array.isArray(list) ? list : [];
+  const multi = displays.length > 1;
+  $('displayRow').hidden = !multi;
+  $('liveDisplay').hidden = !multi || role !== 'host' || !live;
+  if (!multi) return;
+  const fill = (selectEl, chosen) => {
+    const prev = chosen ?? Number(selectEl.value);
+    selectEl.replaceChildren(
+      ...displays.map((d) => new Option(d.name + ' · ' + d.size, String(d.id))),
+    );
+    const match = displays.find((d) => d.id === Number(prev)) || displays.find((d) => d.primary) || displays[0];
+    if (match) selectEl.value = String(match.id);
+  };
+  fill($('hostDisplay'), selected);
+  fill($('liveDisplay'), activeDisplayId);
+}
+function renderRemoteDisplays(list, chosen) {
+  const multi = Array.isArray(list) && list.length > 1;
+  $('remoteDisplay').hidden = !multi || role !== 'view' || !live || backup;
+  if (!multi) return;
+  $('remoteDisplay').replaceChildren(
+    ...list.map((d) => new Option(d.name, String(d.id))),
+  );
+  const match = list.find((d) => d.id === Number(chosen)) || list.find((d) => d.primary) || list[0];
+  if (match) $('remoteDisplay').value = String(match.id);
+}
+function renderDevice(info = deviceInfo) {
+  if (!info || typeof document.createElement !== 'function') return;
+  deviceInfo = info;
+  const grouped = formatId(info.id);
+  $('myIdBox').hidden = !info.id;
+  $('myIdValue').textContent = grouped;
+  $('dialogMyId').textContent = grouped || '—';
+  if (document.activeElement !== $('myDeviceName')) $('myDeviceName').value = info.name || '';
+  const contacts = Array.isArray(info.contacts) ? info.contacts : [];
+  $('savedBar').hidden = !contacts.length;
+  $('contactsEmpty').hidden = !!contacts.length;
+  $('savedList').replaceChildren(
+    ...contacts.slice(0, 6).map((c) => {
+      const chip = makeEl('button', 'deviceChip');
+      chip.type = 'button';
+      chip.title = 'Подключиться к ' + c.name + ' (' + formatId(c.id) + ')';
+      if (c.favorite) {
+        const star = makeIcon('starFill');
+        if (star) chip.appendChild(star);
+      }
+      chip.appendChild(makeEl('span', 'chipName', c.name));
+      chip.appendChild(makeEl('span', 'chipId', formatId(c.id)));
+      chip.onclick = () => connectToId(c.id);
+      return chip;
+    }),
+  );
+  $('contactsList').replaceChildren(
+    ...contacts.map((c) => {
+      const row = makeEl('div', 'deviceRow');
+      const meta = makeEl('div', 'deviceMeta');
+      meta.appendChild(makeEl('strong', '', c.name));
+      meta.appendChild(makeEl('small', '', formatId(c.id)));
+      const btns = makeEl('div', 'deviceBtns');
+      const go = makeEl('button', 'primary', 'Войти');
+      go.type = 'button';
+      go.onclick = () => connectToId(c.id);
+      const fav = makeEl('button', 'icon fav' + (c.favorite ? ' active' : ''));
+      fav.type = 'button';
+      fav.title = c.favorite ? 'Убрать из избранного' : 'В избранное';
+      fav.setAttribute('aria-label', fav.title);
+      const favIcon = makeIcon(c.favorite ? 'starFill' : 'starIcon');
+      if (favIcon) fav.appendChild(favIcon);
+      fav.onclick = async () => {
+        const res = await api.contactSave?.({
+          id: c.id,
+          name: c.name,
+          favorite: !c.favorite,
+          keepOrder: true,
+        });
+        if (res?.device) renderDevice(res.device);
+      };
+      const edit = makeEl('button', 'icon');
+      edit.type = 'button';
+      edit.title = 'Переименовать';
+      edit.setAttribute('aria-label', edit.title);
+      const editIcon = makeIcon('editIcon');
+      if (editIcon) edit.appendChild(editIcon);
+      edit.onclick = () => {
+        renamingContactId = c.id;
+        $('renameInput').value = c.name;
+        $('renameDialog').showModal?.();
+        $('renameInput').focus();
+        $('renameInput').select?.();
+      };
+      const del = makeEl('button', 'icon');
+      del.type = 'button';
+      del.title = 'Удалить';
+      del.setAttribute('aria-label', del.title);
+      const delIcon = makeIcon('trashIcon');
+      if (delIcon) del.appendChild(delIcon);
+      del.onclick = async () => {
+        const res = await api.contactDelete?.(c.id);
+        if (res?.device) renderDevice(res.device);
+      };
+      btns.append(go, fav, edit, del);
+      row.append(meta, btns);
+      return row;
+    }),
+  );
+  const trusted = Array.isArray(info.trusted) ? info.trusted : [];
+  $('trustedEmpty').hidden = !!trusted.length;
+  $('trustedList').replaceChildren(
+    ...trusted.map((t) => {
+      const row = makeEl('div', 'deviceRow');
+      const meta = makeEl('div', 'deviceMeta');
+      meta.appendChild(makeEl('strong', '', t.name));
+      meta.appendChild(makeEl('small', '', 'Ключ · ' + t.key.slice(0, 12) + '…'));
+      const btns = makeEl('div', 'deviceBtns');
+      const revoke = makeEl('button', 'danger', 'Удалить');
+      revoke.type = 'button';
+      revoke.onclick = async () => {
+        const res = await api.untrustPeer?.(t.key);
+        if (res?.device) renderDevice(res.device);
+      };
+      btns.append(revoke);
+      row.append(meta, btns);
+      return row;
+    }),
+  );
+}
 async function refresh() {
   const data = await api.init();
   ips = data.ips;
   $('displaySize').textContent = data.display;
+  $('adminBadge').hidden = !data.isAdmin;
+  $('adminBtn').hidden = !data.canElevate;
+  if (Array.isArray(data.displays)) renderDisplays(data.displays);
+  if (data.device) renderDevice(data.device);
   installedVersion = 'v' + data.appVersion;
   $('version').textContent = installedVersion;
   $('installed').textContent = installedVersion;
@@ -237,6 +412,113 @@ async function refresh() {
   network();
   $('hotkey').textContent = data.hotkey ? 'Остановить · Ctrl + Alt + Shift + F12' : '';
 }
+$('copyMyId').onclick = async () => {
+  const ok = await api.copyDeviceId?.().catch(() => false);
+  clearTimeout(copyIdTimer);
+  $('copyMyIdSymbol').setAttribute('href', ok ? '#checkIcon' : '#warn');
+  copyIdTimer = setTimeout(() => $('copyMyIdSymbol').setAttribute('href', '#copyIcon'), 2000);
+};
+$('devicesBtn').onclick = $('manageContacts').onclick = () => {
+  $('contactFormError').textContent = '';
+  renderDevice();
+  $('devicesDialog').showModal?.();
+};
+$('closeDevices').onclick = () => $('devicesDialog').close?.();
+$('adminBtn').onclick = () => void api.relaunchAdmin?.();
+$('regenId').onclick = async () => {
+  const res = await api.deviceRegenerate?.();
+  if (res?.error) $('contactFormError').textContent = res.error;
+  else if (res?.device) renderDevice(res.device);
+};
+$('saveDeviceName').onclick = async () => {
+  const res = await api.deviceRename?.($('myDeviceName').value);
+  if (res?.device) renderDevice(res.device);
+};
+$('addContact').onclick = async () => {
+  const raw = $('newContactId').value.replace(/[ -]/g, '');
+  if (!/^\d{9}$/.test(raw)) {
+    $('contactFormError').textContent = 'Нужен 9-значный ID устройства.';
+    $('newContactId').focus();
+    return;
+  }
+  $('contactFormError').textContent = '';
+  const res = await api.contactSave?.({
+    id: raw,
+    name: $('newContactName').value.trim(),
+    favorite: true,
+  });
+  if (res?.device) {
+    $('newContactName').value = '';
+    $('newContactId').value = '';
+    renderDevice(res.device);
+  }
+};
+$('renameCancel').onclick = () => $('renameDialog').close?.();
+$('renameSave').onclick = async () => {
+  if (!renamingContactId) return;
+  const res = await api.contactSave?.({
+    id: renamingContactId,
+    name: $('renameInput').value.trim(),
+  });
+  if (res?.device) renderDevice(res.device);
+  renamingContactId = '';
+  $('renameDialog').close?.();
+};
+$('renameInput').onkeydown = (e) => {
+  if (e.key === 'Enter') $('renameSave').click();
+};
+$('liveDisplay').onchange = async () => {
+  if (role !== 'host' || !live || backup) return;
+  const res = await api.setDisplay?.(Number($('liveDisplay').value));
+  if (!res) return;
+  activeDisplayId = res.activeId;
+  renderDisplays(res.displays, res.activeId);
+  await refreshCapture().catch(() => {});
+  send({ t: 'displays', list: res.displays, activeId: res.activeId });
+};
+$('remoteDisplay').onchange = () => {
+  if (role !== 'view' || !live || backup) return;
+  send({ t: 'selectDisplay', id: Number($('remoteDisplay').value) });
+  stage.focus();
+};
+$('clipSync').onclick = () => {
+  if (role !== 'view' || !remoteClipboardAvailable || !live) return;
+  clipboardEnabled = !clipboardEnabled;
+  api.setClipboard?.(clipboardEnabled);
+  $('clipSync').setAttribute('aria-pressed', String(clipboardEnabled));
+  $('clipSync').title = clipboardEnabled
+    ? 'Выключить синхронизацию буфера обмена'
+    : 'Включить синхронизацию буфера обмена';
+  stage.focus();
+};
+$('muteAudio').onclick = () => {
+  audioMuted = !audioMuted;
+  video.muted = audioMuted;
+  $('audioSymbol').setAttribute('href', audioMuted ? '#volOff' : '#volOn');
+  $('muteAudio').setAttribute('aria-pressed', String(audioMuted));
+  $('muteAudio').title = audioMuted ? 'Включить звук' : 'Выключить звук';
+  stage.focus();
+};
+function toggleKeys(open) {
+  $('keysMenu').hidden = !open;
+  $('keysBtn').setAttribute('aria-expanded', String(open));
+  if (!open && role === 'view' && !$('viewer').hidden) stage.focus();
+}
+function sendCombo(codes) {
+  toggleKeys(false);
+  if (role !== 'view' || !control || !inputEnabled || !live || paused) return;
+  for (const code of codes) send({ t: 'key', code, down: true });
+  for (const code of [...codes].reverse()) send({ t: 'key', code, down: false });
+  stage.focus();
+}
+$('keysBtn').onclick = () => {
+  if (role === 'view' && control && live && !paused) toggleKeys($('keysMenu').hidden);
+};
+$('comboWinD').onclick = () => sendCombo(['MetaLeft', 'KeyD']);
+$('comboWinDown').onclick = () => sendCombo(['MetaLeft', 'ArrowDown']);
+$('comboAltTab').onclick = () => sendCombo(['AltLeft', 'Tab']);
+$('comboTaskMgr').onclick = () => sendCombo(['ControlLeft', 'ShiftLeft', 'Escape']);
+$('comboWin').onclick = () => sendCombo(['MetaLeft']);
 $('network').onchange = () => {
   $('key').value = '';
   $('own').checked = false;
@@ -405,6 +687,9 @@ function renderInput() {
     : 'Включить передачу мыши и клавиатуры';
   $('localControl').setAttribute('aria-label', $('localControl').title);
   $('inputLabel').textContent = inputEnabled ? 'Ввод включён' : 'Ввод отключён';
+  $('keysBtn').hidden = !control || !live;
+  $('keysBtn').disabled = !live || paused || !inputEnabled;
+  if (!control || paused || !inputEnabled) toggleKeys(false);
 }
 $('localControl').onclick = () => {
   if (role !== 'view' || !control || !live || paused) return;
@@ -437,7 +722,7 @@ function privacy(value) {
     return;
   }
   if (backup && wasPaused && !paused) ack = true;
-  if (local) for (const track of local.getVideoTracks()) track.enabled = !paused;
+  if (local) for (const track of local.getTracks()) track.enabled = !paused;
   if (replacement) replacement.enabled = !paused;
   if (!live) return;
   $('sessionInfo').hidden = false;
@@ -525,6 +810,16 @@ function start(side) {
     }
   }
   inputEnabled = true;
+  uipiBlocked = false;
+  quickRetry = 0;
+  peerProof = null;
+  activeTargetId = side === 'view' && /^\d{9}$/.test(invite) ? invite : '';
+  audioEnabled = side === 'host' && $('shareAudio').checked && $('network').value !== 'direct';
+  clipboardEnabled = side === 'host' && $('shareClipboard').checked;
+  remoteClipboardAvailable = false;
+  activeDisplayId = Number($('hostDisplay').value) || undefined;
+  audioMuted = false;
+  $('uipiBanner').hidden = true;
   requestedProfile = 'normal';
   role = side;
   quickMode =
@@ -556,6 +851,9 @@ function start(side) {
     manual,
     own: $('own').checked,
     control: $('control').checked,
+    audio: audioEnabled,
+    clipboard: clipboardEnabled,
+    displayId: activeDisplayId,
     internet: $('network').value === 'cloud',
     url: $('url').value,
     key: role === 'host' && $('network').value === 'cloud' ? $('key').value : '',
@@ -578,7 +876,23 @@ function dispose(all = false) {
   decodeTicket++;
   quickAcks = 0;
   jpegWidth = 1280;
-  if (all) repairCount = 0;
+  uipiBlocked = false;
+  $('uipiBanner').hidden = true;
+  $('muteAudio').hidden = true;
+  $('remoteDisplay').hidden = true;
+  $('keysBtn').hidden = true;
+  $('clipSync').hidden = true;
+  $('liveDisplay').hidden = true;
+  toggleKeys(false);
+  video.muted = true;
+  remoteStream = null;
+  if (all) {
+    repairCount = 0;
+    quickRetry = 0;
+    activeTargetId = '';
+    peerProof = null;
+    remoteClipboardAvailable = false;
+  }
   replacement?.stop();
   replacement = null;
   tuning = Promise.resolve();
@@ -633,6 +947,9 @@ function end(reason) {
   manual = false;
   toggleStats(false);
   $('curtain').hidden = true;
+  uipiBlocked = false;
+  quickRetry = 0;
+  $('uipiBanner').hidden = true;
   control = false;
   ice = [];
   $('home').hidden = false;
@@ -652,7 +969,13 @@ function end(reason) {
 }
 function request(restart = false) {
   requestTime = Date.now();
-  api.signal({ t: 'request', resume, restart, mode: $('profile').value });
+  api.signal({
+    t: 'request',
+    resume,
+    restart,
+    mode: $('profile').value,
+    ...(peerProof || {}),
+  });
 }
 function fatal(e) {
   console.warn('Session error', e.name, e.message);
@@ -677,8 +1000,28 @@ $('restart').onclick = () => {
 $('getFull').onclick = () => api.downloadPage();
 $('check').onclick = () => api.check();
 api.on((m) => {
+  if (m.t === 'device') {
+    renderDevice(m);
+    return;
+  }
+  if (m.t === 'clipOut' && live && !paused && clipboardEnabled && typeof m.text === 'string') {
+    send({ t: 'clip', text: m.text });
+    return;
+  }
+  if (m.t === 'trayMode') {
+    preference('minimizeToTray', m.enabled ? 'true' : 'false');
+    return;
+  }
+  if (m.t === 'uipi' && role === 'host' && live) {
+    send({ t: 'uipi', blocked: !!m.blocked });
+    return;
+  }
   if (m.t === 'display') {
     $('displaySize').textContent = m.display;
+    if (Array.isArray(m.displays)) renderDisplays(m.displays, activeDisplayId);
+    if (role === 'host' && live && !backup && Array.isArray(m.displays)) {
+      send({ t: 'displays', list: m.displays, activeId: activeDisplayId });
+    }
     return;
   }
   if (m.t === 'update') {
@@ -780,23 +1123,33 @@ api.on((m) => {
     $('status').textContent = m.own ? 'Личный доступ' : 'Ожидание';
     lobby(
       'Этот компьютер',
-      m.own ? 'Личный доступ включён' : 'Приглашение готово',
+      m.own ? 'Личный доступ включён' : m.permanent ? 'Готов к подключению' : 'Приглашение готово',
       m.own
         ? 'Вход без подтверждения до отключения. Оставь программу открытой и проверь параметры сна Windows.'
-        : 'Отправь приглашение доверенному человеку. На вход есть 10 минут. Сверь номер и подтверди запрос.',
+        : m.permanent
+          ? 'Передай этот постоянный ID другу. Доверенные ПК подключаются без повторного вопроса.'
+          : 'Отправь приглашение доверенному человеку. На вход есть 10 минут. Сверь номер и подтверди запрос.',
     );
     $('copy').hidden = false;
     $('verify').hidden = !m.code;
     $('verify').textContent = m.code ? m.code.match(/.{3}/g).join(' ') : '';
     if (m.code) {
-      msg(m.code.length === 9 ? 'Твой ID' : 'ID в локальной сети');
-      $('detail').textContent =
-        'Назови эти цифры собеседнику. Сверь проверочный номер при входе и разреши подключение.';
+      msg(
+        m.code.length === 9
+          ? m.permanent
+            ? 'Твой постоянный ID'
+            : 'Твой ID'
+          : 'ID в локальной сети',
+      );
+      $('detail').textContent = m.permanent
+        ? 'Этот ID закреплён за твоим ПК. Доверенные устройства входят сразу, остальные — после твоего подтверждения.'
+        : 'Назови эти цифры собеседнику. Сверь проверочный номер при входе и разреши подключение.';
       cancelAction('Закрыть доступ', 'power');
     }
   }
   if (m.t === 'paired' && role === 'view') {
     ice = m.ice;
+    peerProof = m.proof || null;
     if (!live && !started) {
       msg('Жду разрешения…');
       $('detail').textContent = 'Назови этот номер владельцу компьютера';
@@ -812,6 +1165,10 @@ api.on((m) => {
     ice = m.ice;
     control = m.control;
     paused = m.paused;
+    audioEnabled = m.audio === true;
+    clipboardEnabled = m.clipboard === true;
+    activeDisplayId = m.displayId ?? activeDisplayId;
+    if (Array.isArray(m.displays)) renderDisplays(m.displays, activeDisplayId);
     lobby(
       'Этот компьютер',
       'Запускаю трансляцию…',
@@ -882,6 +1239,7 @@ function setLive(ok, restart = true) {
   }
   const resumed = manual && started && role === 'view';
   recovering = false;
+  quickRetry = 0;
   if (resumed) firstFrame = false;
   if (!started) started = Date.now();
   deadline = 0;
@@ -892,7 +1250,16 @@ function setLive(ok, restart = true) {
     $('replyBox').hidden = $('copy').hidden = true;
     cancelAction('Закрыть доступ', 'power');
     $('ownerActions').hidden = false;
+    $('liveDisplay').hidden = displays.length <= 1;
     privacy(paused);
+    send({
+      t: 'hostInfo',
+      name: deviceInfo?.name || '',
+      displays,
+      activeId: activeDisplayId,
+      audio: audioEnabled,
+      clipboard: clipboardEnabled,
+    });
   } else {
     $('curtain').hidden = !paused;
     $('retry').hidden = manual;
@@ -928,6 +1295,7 @@ function send(m) {
     live &&
     !paused &&
     !backup &&
+    !uipiBlocked &&
     ((m.t === 'button' && !m.down) || (m.t === 'key' && m.down) || m.t === 'wheel')
   )
     frameExpected ||= Date.now();
@@ -947,6 +1315,45 @@ function send(m) {
 function received(m, unreliable = false) {
   if (!m || typeof m !== 'object') return;
   if (unreliable && m.t !== 'move') return;
+  if (m.t === 'uipi' && role === 'view') {
+    uipiBlocked = m.blocked === true;
+    $('uipiBanner').hidden = !uipiBlocked;
+    return;
+  }
+  if (m.t === 'clip' && live && !paused && clipboardEnabled) {
+    if (typeof m.text === 'string' && m.text.length && m.text.length <= 32000) api.clipIn?.(m.text);
+    return;
+  }
+  if (m.t === 'hostInfo' && role === 'view') {
+    if (quickMode && activeTargetId && typeof m.name === 'string' && m.name.trim()) {
+      void api.contactSave?.({ id: activeTargetId, name: m.name, touchOnly: true }).then((res) => {
+        if (res?.device) renderDevice(res.device);
+      });
+    }
+    if (Array.isArray(m.displays)) renderRemoteDisplays(m.displays, m.activeId);
+    if (m.clipboard === true) {
+      remoteClipboardAvailable = true;
+      clipboardEnabled = true;
+      $('clipSync').hidden = false;
+      $('clipSync').setAttribute('aria-pressed', 'true');
+      api.setClipboard?.(true);
+    }
+    return;
+  }
+  if (m.t === 'displays' && role === 'view') {
+    if (Array.isArray(m.list)) renderRemoteDisplays(m.list, m.activeId);
+    return;
+  }
+  if (m.t === 'selectDisplay' && role === 'host' && live && !backup) {
+    void api.setDisplay?.(Number(m.id)).then(async (res) => {
+      if (!res) return;
+      activeDisplayId = res.activeId;
+      renderDisplays(res.displays, res.activeId);
+      await refreshCapture().catch(() => {});
+      send({ t: 'displays', list: res.displays, activeId: res.activeId });
+    });
+    return;
+  }
   if (m.t === 'privacy' && role === 'view') {
     if (typeof m.paused === 'boolean') privacy(m.paused);
     return;
@@ -1014,7 +1421,8 @@ function channel(c) {
     return;
   }
   c.onmessage = (e) => {
-    if ((c !== chan && c !== moves) || typeof e.data !== 'string' || e.data.length > 1024) return;
+    const limit = c === chan ? 40000 : 1024;
+    if ((c !== chan && c !== moves) || typeof e.data !== 'string' || e.data.length > limit) return;
     try {
       received(JSON.parse(e.data), c === moves);
     } catch {}
@@ -1023,7 +1431,11 @@ function channel(c) {
 function peer(session) {
   sid = session;
   begin = Date.now();
-  const p = (pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: 'max-bundle' }));
+  const p = (pc = new RTCPeerConnection({
+    iceServers: ice,
+    bundlePolicy: 'max-bundle',
+    iceCandidatePoolSize: 2,
+  }));
   // Some adapters produce ICE candidates before setLocalDescription resolves.
   const early = [];
   let announced = false;
@@ -1044,11 +1456,21 @@ function peer(session) {
   };
   p.ontrack = (e) => {
     if (p !== pc || role !== 'view') return;
+    if (!remoteStream) remoteStream = new MediaStream();
+    remoteStream.addTrack(e.track);
+    video.srcObject = remoteStream;
+    if (e.track.kind === 'audio') {
+      $('muteAudio').hidden = false;
+      video.muted = audioMuted;
+      $('audioSymbol').setAttribute('href', audioMuted ? '#volOff' : '#volOn');
+      $('muteAudio').setAttribute('aria-pressed', String(audioMuted));
+      video.play().catch(() => {});
+      return;
+    }
     if ('jitterBufferTarget' in e.receiver)
       try {
         e.receiver.jitterBufferTarget = 0;
       } catch {}
-    video.srcObject = new MediaStream([e.track]);
     const presented = () => {
       if (p !== pc) return;
       if (!paused && !video.paused) presentedFrame();
@@ -1069,6 +1491,22 @@ function peer(session) {
   }
   return p;
 }
+async function captureMedia(withAudio) {
+  if (withAudio) {
+    try {
+      return await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 60, max: 60 } },
+        audio: true,
+      });
+    } catch {
+      // Fallback to video-only if audio loopback is unavailable.
+    }
+  }
+  return navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: { ideal: 60, max: 60 } },
+    audio: false,
+  });
+}
 // Keep the authenticated channel and the current capture until the replacement succeeds.
 async function refreshCapture() {
   const p = pc,
@@ -1079,13 +1517,11 @@ async function refreshCapture() {
   if (!sender) return;
   refreshing = true;
   lastRepair = Date.now();
-  let track;
+  let track, audioTrack;
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 60, max: 60 } },
-      audio: false,
-    });
+    const stream = await captureMedia(audioEnabled);
     track = stream.getVideoTracks()[0];
+    audioTrack = stream.getAudioTracks?.()[0] || null;
     if (p !== pc || old !== local || paused || !live) return;
     replacement = track;
     track.contentHint = old.getVideoTracks()[0].contentHint;
@@ -1093,13 +1529,16 @@ async function refreshCapture() {
       if (local === stream) api.stop();
     };
     await sender.replaceTrack(track);
+    const audioSender = audioTrack ? p.getSenders().find((s) => s.track?.kind === 'audio') : null;
+    if (audioSender) await audioSender.replaceTrack(audioTrack).catch(() => {});
     if (p !== pc || old !== local) return;
     local = stream;
-    track = replacement = null;
+    track = audioTrack = replacement = null;
     old.getTracks().forEach((t) => t.stop());
     await tune(requestedProfile);
   } finally {
     track?.stop();
+    audioTrack?.stop();
     if (generation === version) {
       replacement = null;
       refreshing = false;
@@ -1298,10 +1737,7 @@ async function capture(mode) {
   dispose();
   const v = version;
   if (!local) {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 60, max: 60 } },
-      audio: false,
-    });
+    const stream = await captureMedia(audioEnabled);
     if (v !== version) {
       stream.getTracks().forEach((t) => t.stop());
       return;
@@ -1313,9 +1749,9 @@ async function capture(mode) {
   }
   const track = local.getVideoTracks()[0];
   track.contentHint = 'detail';
-  track.enabled = !paused;
+  for (const t of local.getTracks()) t.enabled = !paused;
   const p = peer(id());
-  p.addTrack(track, local);
+  for (const t of local.getTracks()) p.addTrack(t, local);
   await tune(mode);
   if (p !== pc) return;
   const offer = await p.createOffer();
@@ -1615,10 +2051,21 @@ setInterval(() => {
       return;
     }
     if (signalOnly) {
-      if (now - begin > 25000 || pc?.connectionState === 'failed') {
+      if ((now - begin > 14000 || pc?.connectionState === 'failed') && quickRetry < 1) {
+        quickRetry++;
+        begin = now;
+        msg('Пробую другой маршрут…');
+        request(true);
+        return;
+      }
+      if (now - begin > 22000 || pc?.connectionState === 'failed') {
+        const sdp = pc?.localDescription?.sdp || '';
+        const hasPublic = /a=candidate:.* typ (?:srflx|prflx|relay)(?: |$)/m.test(sdp);
         api.stop();
         end(
-          'D02 · ID найден, но сеть не пропускает прямое видео. Попробуй другую сеть или WSS с TURN.',
+          hasPublic
+            ? 'D02 · ID найден, но строгий NAT не пропускает прямое видео. Попробуй другую сеть, Tailscale или WSS с TURN.'
+            : 'D01 · Сеть блокирует STUN (VPN, фаервол или строгий NAT). Отключи VPN или попробуй Tailscale / WSS с TURN.',
         );
       }
       return;
@@ -1635,7 +2082,8 @@ function maySendInput() {
     live &&
     !paused &&
     $('recovery').hidden &&
-    $('metrics').hidden
+    $('metrics').hidden &&
+    $('keysMenu').hidden
   );
 }
 function position(e, clamp = false) {
@@ -1644,9 +2092,13 @@ function position(e, clamp = false) {
     h = backup ? frame.naturalHeight : video.videoHeight;
   if (!w || !h || !$('recovery').hidden) return;
   const scale = Math.min(r.width / w, r.height / h);
-  let x = (e.clientX - r.left - r.width / 2) / (w * scale) + 0.5,
-    y = (e.clientY - r.top - r.height / 2) / (h * scale) + 0.5;
-  if (!clamp && (x < 0 || x > 1 || y < 0 || y > 1)) return;
+  const vw = w * scale,
+    vh = h * scale;
+  let x = (e.clientX - r.left - r.width / 2) / vw + 0.5,
+    y = (e.clientY - r.top - r.height / 2) / vh + 0.5;
+  const padX = 8 / vw,
+    padY = 8 / vh;
+  if (!clamp && (x < -padX || x > 1 + padX || y < -padY || y > 1 + padY)) return;
   return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), seq: ++seq };
 }
 let lastMove = 0;
@@ -1662,6 +2114,13 @@ stage.onpointermove = (e) => {
 stage.onpointerdown = stage.onpointerup = (e) => {
   if (e.type === 'pointerup' && ignoredPointers.delete(e.pointerId)) return;
   if (e.type === 'pointerdown') ignoredPointers.delete(e.pointerId);
+  if (!$('keysMenu').hidden) {
+    if (e.type === 'pointerdown') {
+      ignoredPointers.add(e.pointerId);
+      toggleKeys(false);
+    }
+    return;
+  }
   if (!$('metrics').hidden) {
     if (e.type === 'pointerdown') {
       ignoredPointers.add(e.pointerId);
@@ -1670,12 +2129,17 @@ stage.onpointerdown = stage.onpointerup = (e) => {
     return;
   }
   if (!maySendInput()) return;
+  if (![0, 1, 2].includes(e.button)) return;
   e.preventDefault();
   stage.focus();
   const down = e.type === 'pointerdown',
     point = position(e, !down);
+  if (!down && stage.hasPointerCapture?.(e.pointerId)) stage.releasePointerCapture(e.pointerId);
   if (!point) return;
-  if (down) stage.setPointerCapture(e.pointerId);
+  if (down) {
+    lastMove = performance.now();
+    stage.setPointerCapture(e.pointerId);
+  }
   send({ t: 'button', down, i: e.button, ...point });
 };
 stage.oncontextmenu = (e) => e.preventDefault();
@@ -1688,12 +2152,13 @@ document.addEventListener(
   'keydown',
   (event) => {
     if ($('viewer').hidden || (event.code !== 'F11' && event.code !== 'Escape')) return;
-    if (event.code === 'Escape' && $('metrics').hidden && !fullscreen) return;
+    if (event.code === 'Escape' && $('keysMenu').hidden && $('metrics').hidden && !fullscreen) return;
     if (event.code === 'Escape') localEscape = true;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    if (event.code === 'Escape' && !$('metrics').hidden) toggleStats(false);
+    if (event.code === 'Escape' && !$('keysMenu').hidden) toggleKeys(false);
+    else if (event.code === 'Escape' && !$('metrics').hidden) toggleStats(false);
     else $('full').click();
   },
   true,
