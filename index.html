@@ -124,6 +124,11 @@
         <symbol id="trashIcon" viewBox="0 0 24 24">
           <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v5m4-5v5" />
         </symbol>
+        <symbol id="sparkleIcon" viewBox="0 0 24 24">
+          <path
+            d="m12 3 1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6-5.6-1.9 5.6-1.9L12 3ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"
+          />
+        </symbol>
       </defs>
     </svg>
     <div id="home">
@@ -309,6 +314,21 @@
         </div>
       </aside>
       <div id="workspace">
+        <div id="updateBanner" role="status" hidden>
+          <div class="updateBannerInfo">
+            <svg aria-hidden="true"><use href="#sparkleIcon" /></svg>
+            <div>
+              <strong id="updateBannerTitle">Вышло обновление</strong>
+              <small id="updateBannerSummary">Нажми, чтобы посмотреть список изменений</small>
+            </div>
+          </div>
+          <div class="updateBannerActions">
+            <button id="updateBannerOpen" class="primary" type="button">Что нового</button>
+            <button id="updateBannerClose" class="icon" type="button" aria-label="Скрыть уведомление">
+              <svg aria-hidden="true"><use href="#close" /></svg>
+            </button>
+          </div>
+        </div>
         <main id="start">
           <section class="guest" aria-labelledby="guestTitle">
             <h2 id="guestTitle">Другой компьютер</h2>
@@ -727,12 +747,20 @@
           <img width="36" height="36" alt="" src="assets/flowdesk.png" /> FlowDesk
           <small id="installed"></small>
         </div>
-        <div id="autoStatus">Автопроверка включена</div>
-        <div id="lastCheck">При запуске и каждые 30 минут</div>
+        <div id="autoStatus">Уведомления о новых версиях</div>
+        <div id="lastCheck">Тихая проверка при запуске и раз в 6 часов</div>
       </div>
       <p id="updateStatus" role="status">
-        Программа проверяет выпуски на GitHub. Новая версия установится после перезапуска.
+        Программа уведомляет о новых выпусках на GitHub и показывает список изменений перед
+        обновлением.
       </p>
+      <div id="changelogBox" hidden>
+        <div class="changelogHead">
+          <strong id="changelogTitle">Что нового</strong>
+          <small id="changelogDate"></small>
+        </div>
+        <ul id="changelogList"></ul>
+      </div>
       <button id="restart" class="primary" hidden>
         <svg aria-hidden="true"><use href="#refresh" /></svg> Перезапустить и обновить
       </button>

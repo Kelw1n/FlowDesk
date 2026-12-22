@@ -118,8 +118,9 @@ test('staged update promotes on healthy start, failed trial rolls back to previo
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = repository(dir, '0.2.0');
   assert.equal(store.boot(), dir);
-  store.stage(manifest, payload);
+  store.stage(manifest, payload, { notes: '- Новый релиз', publishedAt: '2026-12-22T12:00:00Z' });
   assert.equal(store.pending, '0.3.0');
+  assert.equal(store.pendingMeta?.notes, '- Новый релиз');
   const current = store.boot();
   store.healthy();
   assert.equal(store.boot(), current);
@@ -135,10 +136,17 @@ test('staged update promotes on healthy start, failed trial rolls back to previo
 });
 test('only fetch the signed update tag matching the latest published release', async () => {
   const read = async (url) => {
-    if (!url.includes('api.github.com'))
-      assert.ok(
-        url.startsWith('https://raw.githubusercontent.com/Kelw1n/FlowDesk/refs/tags/ota-v0.3.0/'),
+    if (url.includes('api.github.com'))
+      return Buffer.from(
+        JSON.stringify({
+          tag_name: 'v0.3.0',
+          body: '- Добавлены уведомления\n- Исправлен баг',
+          published_at: '2026-12-22T12:00:00Z',
+        }),
       );
+    assert.ok(
+      url.startsWith('https://raw.githubusercontent.com/Kelw1n/FlowDesk/refs/tags/ota-v0.3.0/'),
+    );
     return mockRead(url);
   };
   let checked = 0;
@@ -148,6 +156,8 @@ test('only fetch the signed update tag matching the latest published release', a
   });
   assert.equal(checked, 1);
   assert.equal(r.state, 'ready');
+  assert.equal(r.notes, '- Добавлены уведомления\n- Исправлен баг');
+  assert.equal(r.publishedAt, '2026-12-22T12:00:00Z');
   assert.deepEqual(r.payload, payload);
   await assert.rejects(
     fetchRelease('0.2.1', async (url) =>

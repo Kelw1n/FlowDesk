@@ -1,7 +1,7 @@
 {
   "name": "flowdesk",
   "productName": "FlowDesk",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "Windows desktop assistance via WebRTC",
   "main": "boot.cjs",

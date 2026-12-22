@@ -338,6 +338,8 @@ h1 {
 #tools #updates.new {
   color: var(--accent);
   font-weight: 600;
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
 }
 #updates.busy svg,
 #check:disabled svg,
@@ -830,7 +832,10 @@ nav button,
   color: var(--accent);
 }
 #profile {
-  width: 215px;
+  width: 182px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #leave {
   width: auto;
@@ -944,6 +949,14 @@ dd {
   to {
     transform: rotate(360deg);
   }
+}
+#profile,
+#remoteDisplay {
+  flex: 0 1 auto;
+}
+#profile > button,
+#remoteDisplay > button {
+  white-space: nowrap;
 }
 @media (max-width: 1050px) {
   #inputLabel {
@@ -1421,13 +1434,16 @@ dd {
 }
 #remoteDisplay {
   width: auto;
-  max-width: 145px;
+  max-width: 132px;
   height: 33px;
   padding-inline: 8px;
   font-size: 12px;
   border-radius: 6px;
   background: var(--sub);
   border-color: var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #keysBtn,
 #clipSync,
@@ -1593,4 +1609,90 @@ dd {
   #remoteDisplay {
     max-width: 112px;
   }
+}
+/* In-app update notification banner & changelog viewer */
+#updateBanner {
+  margin-top: 16px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--blue) 12%, var(--sub));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+.updateBannerInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.updateBannerInfo svg {
+  width: 19px;
+  height: 19px;
+  color: var(--accent);
+  flex: none;
+}
+.updateBannerInfo strong {
+  display: block;
+  font-size: 13px;
+  color: var(--ink);
+}
+.updateBannerInfo small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+.updateBannerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+#updateBannerOpen {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+#changelogBox {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--sub);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.changelogHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+#changelogTitle {
+  font-size: 13px;
+  color: var(--ink);
+}
+#changelogDate {
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+#changelogList {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+#changelogList li::marker {
+  color: var(--accent);
 }

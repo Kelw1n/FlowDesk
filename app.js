@@ -98,6 +98,8 @@ let quickMode = false,
   remoteStream = null,
   renamingContactId = '',
   selectedCardId = '',
+  latestUpdateVersion = '',
+  dismissedUpdateVersion = '',
   copyIdTimer;
 let manual = false,
   paused = false,
@@ -1133,12 +1135,47 @@ $('updates').onclick = () => {
   $('updateDialog').showModal();
 };
 $('closeUpdate').onclick = () => $('updateDialog').close();
+$('updateBannerOpen').onclick = () => $('updates').click();
+$('updateBannerClose').onclick = () => {
+  dismissedUpdateVersion = latestUpdateVersion;
+  $('updateBanner').hidden = true;
+};
+function renderChangelog(version, notes, publishedAt) {
+  if (typeof document.createElement !== 'function') return '';
+  const items = String(notes || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-•*]\s+/, '').trim())
+    .filter(Boolean);
+  const list = items.length ? items : ['Подробности доступны на странице релиза GitHub.'];
+  $('changelogTitle').textContent = version ? 'Что нового в v' + version : 'Что нового';
+  let dateLabel = '';
+  if (publishedAt) {
+    const dt = new Date(publishedAt);
+    if (!Number.isNaN(dt.getTime())) {
+      dateLabel = dt.toLocaleDateString('ru-RU', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+    }
+  }
+  $('changelogDate').textContent = dateLabel;
+  $('changelogList').replaceChildren(...list.map((text) => makeEl('li', '', text)));
+  $('changelogBox').hidden = false;
+  return items[0] || '';
+}
 $('restart').onclick = () => {
   if (!role) api.restart();
 };
 $('getFull').onclick = () => api.downloadPage();
 $('check').onclick = () => api.check();
 api.on((m) => {
+  if (m.t === 'openUpdate') {
+    $('restart').disabled = !!role;
+    $('restartHint').hidden = !role || $('restart').hidden;
+    $('updateDialog').showModal?.();
+    return;
+  }
   if (m.t === 'standby') {
     if (!role) {
       if (m.state === 'online') {
@@ -1241,7 +1278,18 @@ api.on((m) => {
     $('getFull').hidden = !['full', 'disk', 'failed', 'signature', 'integrity'].includes(m.state);
     const available = ['ready', 'full'].includes(m.state);
     $('updates').classList.toggle('new', available);
-    $('updateLabel').textContent = available ? 'Обновить' : 'Обновления';
+    $('updateLabel').textContent = available && m.version ? 'Обновление v' + m.version : 'Обновления';
+    if (available) {
+      latestUpdateVersion = m.version || '';
+      const summary = renderChangelog(m.version, m.notes, m.publishedAt);
+      $('updateBannerTitle').textContent = 'Вышло обновление v' + m.version;
+      $('updateBannerSummary').textContent =
+        summary || 'Нажми, чтобы посмотреть список изменений и обновиться.';
+      $('updateBanner').hidden = dismissedUpdateVersion === latestUpdateVersion;
+    } else if (m.state !== 'checking') {
+      $('changelogBox').hidden = true;
+      $('updateBanner').hidden = true;
+    }
     $('version').textContent = installedVersion;
     return;
   }

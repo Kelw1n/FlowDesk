@@ -14,32 +14,103 @@ const {
   Tray,
   Menu,
   nativeImage,
+  Notification,
 } = require('electron');
 const path = require('node:path');
 const updater = require('./updates.cjs');
 const updateStore = require(path.join(app.getAppPath(), 'updates.cjs')).store;
 const appVersion = require('./package.json').version;
-let checking = false;
-async function checkUpdates() {
+let checking = false,
+  notifiedVersion = '',
+  latestUpdate = null;
+function notifyNewUpdate(info) {
+  if (!info?.version || info.version === notifiedVersion) return;
+  notifiedVersion = info.version;
+  try {
+    if (!Notification?.isSupported?.()) return;
+    const firstLine =
+      String(info.notes || '')
+        .split(/\r?\n/)
+        .map((s) => s.replace(/^[-•*]\s+/, '').trim())
+        .find(Boolean) || 'Нажми, чтобы посмотреть список изменений и обновить.';
+    const body = firstLine.length > 140 ? firstLine.slice(0, 137) + '…' : firstLine;
+    const n = new Notification({
+      title: 'Вышло обновление FlowDesk v' + info.version,
+      body,
+      icon: path.join(__dirname, 'assets', 'flowdesk.png'),
+    });
+    n.on('click', () => {
+      showWindow();
+      post('openUpdate');
+    });
+    n.show();
+  } catch {
+    // Ignore OS notification errors.
+  }
+}
+async function checkUpdates(manual = false) {
   if (checking) return;
   checking = true;
-  const report = (state, version) => post('update', { state, version });
+  const report = (state, version, notes = '', publishedAt = '') =>
+    post('update', { state, version, notes, publishedAt, manual });
   try {
-    if (!app.isPackaged || process.platform !== 'win32') return report('dev');
-    if (updateStore.pending) return report('ready', updateStore.pending);
-    report('checking');
-    const result = await updater.fetchRelease(appVersion);
-    if (result.state === 'ready') updateStore.stage(result.manifest, result.payload);
-    report(result.state, result.manifest?.version || result.version);
+    if (!app.isPackaged || process.platform !== 'win32') {
+      if (manual) report('dev');
+      return;
+    }
+    if (updateStore.pending) {
+      const meta = updateStore.pendingMeta || latestUpdate;
+      const info = {
+        state: 'ready',
+        version: updateStore.pending,
+        notes: meta?.notes || '',
+        publishedAt: meta?.publishedAt || '',
+      };
+      latestUpdate = info;
+      report('ready', info.version, info.notes, info.publishedAt);
+      notifyNewUpdate(info);
+      return;
+    }
+    if (manual) report('checking');
+    const result = await updater.fetchRelease(appVersion, undefined, undefined, { force: manual });
+    if (result.state === 'unchanged') {
+      if (manual) report('current');
+      return;
+    }
+    if (result.state === 'ready') {
+      updateStore.stage(result.manifest, result.payload, {
+        notes: result.notes,
+        publishedAt: result.publishedAt,
+      });
+      latestUpdate = {
+        state: 'ready',
+        version: result.manifest.version,
+        notes: result.notes || '',
+        publishedAt: result.publishedAt || '',
+      };
+      report('ready', latestUpdate.version, latestUpdate.notes, latestUpdate.publishedAt);
+      notifyNewUpdate(latestUpdate);
+    } else if (result.state === 'full') {
+      latestUpdate = {
+        state: 'full',
+        version: result.version,
+        notes: result.notes || '',
+        publishedAt: result.publishedAt || '',
+      };
+      report('full', latestUpdate.version, latestUpdate.notes, latestUpdate.publishedAt);
+      notifyNewUpdate(latestUpdate);
+    } else if (manual) {
+      report(result.state, result.manifest?.version || result.version);
+    }
   } catch (e) {
     if (['EACCES', 'EPERM', 'EROFS', 'ENOSPC'].includes(e.code)) report('disk');
-    else report(e.updateStep || 'failed');
+    else if (manual) report(e.updateStep || 'failed');
   } finally {
     checking = false;
   }
 }
 ipcMain.on('updateCheck', (e) => {
-  if (valid(e)) checkUpdates();
+  if (valid(e)) checkUpdates(true);
 });
 ipcMain.on('updateRestart', (e) => {
   if (!valid(e) || active || !updateStore.pending) return;
@@ -1329,9 +1400,8 @@ app.whenReady().then(() => {
         }
       }
     }, 3000);
-    setTimeout(checkUpdates, 4500);
-    setInterval(checkUpdates, 30 * 60000).unref();
-    powerMonitor.on('resume', () => setTimeout(checkUpdates, 8000));
+    setTimeout(() => checkUpdates(false), 6000);
+    setInterval(() => checkUpdates(false), 6 * 60 * 60000).unref();
   });
   win.loadFile(path.join(__dirname, 'index.html'));
 });

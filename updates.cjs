@@ -68,17 +68,58 @@ async function download(url, limit) {
   }
   return Buffer.concat(bytes);
 }
-async function fetchRelease(current, read = download, verify = verifyManifest) {
+function cleanNotes(text) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '')
+    .trim()
+    .slice(0, 4000);
+}
+let cachedEtag = '';
+async function fetchLatestMeta(force = false) {
+  const headers = {
+    'User-Agent': 'FlowDesk-Desktop',
+    Accept: 'application/vnd.github+json',
+  };
+  if (!force && cachedEtag) headers['If-None-Match'] = cachedEtag;
+  const res = await fetch('https://api.github.com/repos/' + repo + '/releases/latest', {
+    headers,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (res.status === 304) return { notModified: true };
+  if (!res.ok || !res.url.startsWith('https://') || !res.body) throw Error('HTTP ' + res.status);
+  const bytes = [];
+  let total = 0;
+  for await (const chunk of res.body) {
+    total += chunk.length;
+    if (total > 131072) throw Error('Oversized update');
+    bytes.push(chunk);
+  }
+  const etag = res.headers.get('etag');
+  if (etag) cachedEtag = etag;
+  return { meta: JSON.parse(Buffer.concat(bytes).toString('utf8')) };
+}
+async function fetchRelease(current, read = download, verify = verifyManifest, options = {}) {
   // The release contains only the Windows executable. The signed update has its own versioned ref.
-  const meta = JSON.parse(
-    await read('https://api.github.com/repos/' + repo + '/releases/latest?check=' + Date.now(), 131072),
-  );
+  let meta;
+  if (read === download) {
+    const latest = await fetchLatestMeta(options.force === true);
+    if (latest.notModified) return { state: 'unchanged' };
+    meta = latest.meta;
+  } else {
+    meta = JSON.parse(
+      await read('https://api.github.com/repos/' + repo + '/releases/latest?check=' + Date.now(), 131072),
+    );
+  }
   const version = String(meta.tag_name || '').replace(/^v/, '');
   if (!versionOK(version) || meta.draft || meta.prerelease) throw Error('Invalid release tag');
   if (!newer(version, current)) {
     if (newer(current, version)) throw Error('Stale release metadata');
     return { state: 'current' };
   }
+  const notes = cleanNotes(meta.body);
+  const publishedAt = typeof meta.published_at === 'string' ? meta.published_at : '';
   const base = 'https://raw.githubusercontent.com/' + repo + '/refs/tags/ota-v' + version + '/';
   const data = await read(base + 'update.json', 4096);
   const m = JSON.parse(data);
@@ -91,7 +132,7 @@ async function fetchRelease(current, read = download, verify = verifyManifest) {
     err.updateStep = 'signature';
     throw err;
   }
-  if (m.runtime !== runtimeID()) return { state: 'full', version: m.version };
+  if (m.runtime !== runtimeID()) return { state: 'full', version: m.version, notes, publishedAt };
   const payload = await read(base + 'FlowDesk.asar', m.size);
   try {
     assertBytes(m, payload);
@@ -99,7 +140,7 @@ async function fetchRelease(current, read = download, verify = verifyManifest) {
     err.updateStep = 'integrity';
     throw err;
   }
-  return { state: 'ready', manifest: m, payload };
+  return { state: 'ready', manifest: m, payload, notes, publishedAt };
 }
 function write(file, data) {
   const tmp = file + '.' + randomUUID() + '.tmp';
@@ -136,7 +177,7 @@ function repository(root, base) {
     }
   };
   return {
-    stage(m, bytes) {
+    stage(m, bytes, info = null) {
       assertBytes(m, bytes);
       const state = load();
       if (
@@ -149,7 +190,17 @@ function repository(root, base) {
       if (state.rejected === m.sha256) throw Error('Unhealthy update');
       fs.mkdirSync(dir, { recursive: true });
       write(file(m), bytes);
-      save({ ...state, pending: m });
+      const next = { ...state, pending: m };
+      if (info) {
+        next.pendingMeta = {
+          version: m.version,
+          notes: cleanNotes(info.notes),
+          publishedAt: typeof info.publishedAt === 'string' ? info.publishedAt : '',
+        };
+      } else {
+        delete next.pendingMeta;
+      }
+      save(next);
     },
     boot() {
       const state = load();
@@ -161,6 +212,7 @@ function repository(root, base) {
       if (usable(state.pending)) {
         state.trial = state.pending;
         delete state.pending;
+        delete state.pendingMeta;
         save(state);
         return file(state.trial);
       }
@@ -178,6 +230,11 @@ function repository(root, base) {
     get pending() {
       const m = load().pending;
       return usable(m) ? m.version : null;
+    },
+    get pendingMeta() {
+      const state = load();
+      const ver = usable(state.pending) ? state.pending.version : null;
+      return ver && state.pendingMeta?.version === ver ? state.pendingMeta : null;
     },
   };
 }
