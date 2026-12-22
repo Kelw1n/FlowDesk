@@ -14,8 +14,9 @@ const {
   Tray,
   Menu,
   nativeImage,
-  Notification,
+  shell,
 } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const updater = require('./updates.cjs');
 const updateStore = require(path.join(app.getAppPath(), 'updates.cjs')).store;
@@ -27,23 +28,20 @@ function notifyNewUpdate(info) {
   if (!info?.version || info.version === notifiedVersion) return;
   notifiedVersion = info.version;
   try {
-    if (!Notification?.isSupported?.()) return;
+    if (!tray || tray.isDestroyed() || typeof tray.displayBalloon !== 'function') return;
     const firstLine =
       String(info.notes || '')
         .split(/\r?\n/)
         .map((s) => s.replace(/^[-•*]\s+/, '').trim())
         .find(Boolean) || 'Нажми, чтобы посмотреть список изменений и обновить.';
-    const body = firstLine.length > 140 ? firstLine.slice(0, 137) + '…' : firstLine;
-    const n = new Notification({
-      title: 'Вышло обновление FlowDesk v' + info.version,
-      body,
-      icon: path.join(__dirname, 'assets', 'flowdesk.png'),
+    const content = firstLine.length > 200 ? firstLine.slice(0, 197) + '…' : firstLine;
+    tray.displayBalloon({
+      icon: trayIcon && !trayIcon.isEmpty() ? trayIcon : undefined,
+      iconType: trayIcon && !trayIcon.isEmpty() ? 'custom' : 'info',
+      title: 'Обновление FlowDesk v' + info.version,
+      content,
+      respectQuietTime: true,
     });
-    n.on('click', () => {
-      showWindow();
-      post('openUpdate');
-    });
-    n.show();
   } catch {
     // Ignore OS notification errors.
   }
@@ -121,7 +119,7 @@ ipcMain.on('updateRestart', (e) => {
   app.quit();
 });
 ipcMain.on('downloadPage', (e) => {
-  if (valid(e)) require('electron').shell.openExternal(updater.releasePage);
+  if (valid(e)) shell.openExternal(updater.releasePage);
 });
 const os = require('node:os');
 const quick = require('./quick.cjs');
@@ -145,6 +143,7 @@ function getDevice() {
 }
 let win,
   tray,
+  trayIcon = null,
   minimizeToTray = true,
   active,
   standby = null,
@@ -1280,11 +1279,53 @@ ipcMain.on('live', (e, ok) => {
     grace(s);
   }
 });
+function loadAppIcon() {
+  const iconPath = path.join(__dirname, 'assets', 'flowdesk.png');
+  try {
+    const img = nativeImage.createFromBuffer(fs.readFileSync(iconPath));
+    if (!img.isEmpty()) return img;
+  } catch {
+    // Fall back to path-based icon loading.
+  }
+  return nativeImage.createFromPath(iconPath);
+}
+function cleanupBrokenShortcut() {
+  if (process.platform !== 'win32') return;
+  try {
+    const appData = process.env.APPDATA || app.getPath('appData');
+    if (!appData) return;
+    const shortcutPath = path.join(
+      appData,
+      'Microsoft',
+      'Windows',
+      'Start Menu',
+      'Programs',
+      'FlowDesk.lnk',
+    );
+    if (!fs.existsSync(shortcutPath)) return;
+    const details = shell.readShortcutLink(shortcutPath);
+    const target = String(details?.target || '');
+    const appId = String(details?.appUserModelId || '');
+    const isTempOrMissing =
+      !target ||
+      !fs.existsSync(target) ||
+      /\\AppData\\Local\\Temp\\ns[0-9a-z]+\.tmp\\/i.test(target);
+    if (isTempOrMissing && (!appId || appId === 'io.github.kelw1n.flowdesk')) {
+      fs.unlinkSync(shortcutPath);
+    }
+  } catch {
+    // Ignore shortcut cleanup errors.
+  }
+}
+cleanupBrokenShortcut();
 app.whenReady().then(() => {
+  cleanupBrokenShortcut();
   if (process.platform === 'win32') app.setAppUserModelId('io.github.kelw1n.flowdesk');
   require('electron').nativeTheme.themeSource = 'dark';
+  const appIcon = nativeImage ? loadAppIcon() : path.join(__dirname, 'assets', 'flowdesk.png');
+  trayIcon = appIcon && typeof appIcon === 'object' ? appIcon : null;
   win = new BrowserWindow({
-    icon: path.join(__dirname, 'assets', 'flowdesk.png'),
+    icon: appIcon,
     width: 1000,
     height: 684,
     minWidth: 850,
@@ -1301,11 +1342,14 @@ app.whenReady().then(() => {
     },
   });
   win.removeMenu();
-  if (Tray && Menu && nativeImage) {
-    const trayIcon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'flowdesk.png'));
+  if (Tray && Menu && nativeImage && trayIcon) {
     tray = new Tray(trayIcon);
     tray.on('click', showWindow);
     tray.on('double-click', showWindow);
+    tray.on('balloon-click', () => {
+      showWindow();
+      post('openUpdate');
+    });
     updateTray();
   }
   win.on('minimize', (e) => {

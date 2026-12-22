@@ -87,6 +87,64 @@ jobs:
             if ($launcher.ExitCode -ne 0) { throw "Exit code $($launcher.ExitCode)" }
           }
           $current = (Resolve-Path .\dist\FlowDesk.exe).Path
+          if (!(Test-Path .\assets\flowdesk.ico)) { throw 'Missing assets/flowdesk.ico' }
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class PeIconVerify {
+            [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+            public static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            public static extern bool FreeLibrary(IntPtr hModule);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            public static extern bool EnumResourceNames(IntPtr hModule, IntPtr lpszType, EnumResNameProc lpEnumFunc, IntPtr lParam);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            public static extern IntPtr FindResource(IntPtr hModule, IntPtr lpName, IntPtr lpType);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            public static extern uint SizeofResource(IntPtr hModule, IntPtr hResInfo);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            public static extern IntPtr LoadResource(IntPtr hModule, IntPtr hResInfo);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            public static extern IntPtr LockResource(IntPtr hResData);
+            public delegate bool EnumResNameProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, IntPtr lParam);
+            public static string Verify(string path) {
+              IntPtr hMod = LoadLibraryEx(path, IntPtr.Zero, 2);
+              if (hMod == IntPtr.Zero) throw new Exception("LoadLibraryEx failed");
+              int groups = 0, bmpSmall = 0, png256 = 0;
+              try {
+                EnumResourceNames(hMod, (IntPtr)14, (m, t, n, p) => {
+                  groups++;
+                  IntPtr hRes = FindResource(m, n, t);
+                  uint sz = SizeofResource(m, hRes);
+                  byte[] buf = new byte[sz];
+                  Marshal.Copy(LockResource(LoadResource(m, hRes)), buf, 0, (int)sz);
+                  int cnt = BitConverter.ToUInt16(buf, 4);
+                  for (int i = 0; i < cnt && 6 + i*14 + 14 <= sz; i++) {
+                    int o = 6 + i*14;
+                    int w = buf[o] == 0 ? 256 : buf[o];
+                    ushort id = BitConverter.ToUInt16(buf, o+12);
+                    IntPtr hr2 = FindResource(m, (IntPtr)id, (IntPtr)3);
+                    if (hr2 == IntPtr.Zero) throw new Exception("Missing RT_ICON #" + id);
+                    byte[] hdr = new byte[8];
+                    Marshal.Copy(LockResource(LoadResource(m, hr2)), hdr, 0, Math.Min(8, (int)SizeofResource(m, hr2)));
+                    if (w < 256) {
+                      if (BitConverter.ToUInt32(hdr, 0) != 40) throw new Exception("Small icon " + w + "px is not BMP DIB");
+                      bmpSmall++;
+                    } else if (hdr[0] == 0x89 && hdr[1] == 0x50 && hdr[2] == 0x4E && hdr[3] == 0x47) {
+                      png256++;
+                    }
+                  }
+                  return true;
+                }, IntPtr.Zero);
+              } finally {
+                FreeLibrary(hMod);
+              }
+              if (groups < 1 || bmpSmall < 4 || png256 < 1) throw new Exception("Unexpected icon resources: groups=" + groups + " bmpSmall=" + bmpSmall + " png256=" + png256);
+              return "Verified EXE icon: groups=" + groups + " bmpSmall=" + bmpSmall + " png256=" + png256;
+            }
+          }
+          "@
+          Write-Host ([PeIconVerify]::Verify($current))
           if ($env:TAG -eq 'v0.5.1') {
             $previous = "$env:RUNNER_TEMP\FlowDesk-0.5.0.exe"
             Invoke-WebRequest 'https://github.com/Kelw1n/FlowDesk/releases/download/v0.5.0/FlowDesk.exe' -OutFile $previous
@@ -110,7 +168,8 @@ jobs:
           git -C "$feed" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Signed FlowDesk update $TAG"
           git -C "$feed" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/ota-$TAG"
           notes=$(printf '%s\n' \
-            "- Плавная круговая анимация смены темы (View Transitions), расходящаяся от кнопки переключения" \
-            "- Анимация вращения и масштабирования иконки солнца и луны (с учётом настройки уменьшения движения Windows)" \
-            "- Синхронизация фонового цвета окна при переключении между тёмной и светлой темами")
+            "- Исправлено пропадание иконки FlowDesk в панели задач Windows после показа уведомлений об обновлении" \
+            "- Автоматическая очистка повреждённого временного ярлыка FlowDesk в меню «Пуск», создававшегося WinToast" \
+            "- Переход на уведомления трея Windows без создания временных ярлыков" \
+            "- Пересобрана иконка FlowDesk (assets/flowdesk.ico) в стандартном формате Windows ICO (BMP/DIB для 16–128 px и PNG для 256 px)")
           gh release create "$TAG" dist/FlowDesk.exe --target "$GITHUB_SHA" --title "FlowDesk $TAG" --notes "$notes"

@@ -186,3 +186,40 @@ test('sustained packet loss can lower quality while the decoder is stalled', () 
   assert.equal(q.observe(0.1, 50, null), 'fast');
   for (let i = 0; i < 20; i++) assert.equal(q.observe(null, 0, null), undefined);
 });
+test('windows icon uses standard BMP DIB entries for small sizes and PNG for 256px', () => {
+  const icoPath = path.join(__dirname, '..', 'assets', 'flowdesk.ico');
+  if (!fs.existsSync(icoPath)) return;
+  const buf = fs.readFileSync(icoPath);
+  assert.equal(buf.readUInt16LE(0), 0);
+  assert.equal(buf.readUInt16LE(2), 1);
+  const count = buf.readUInt16LE(4);
+  assert.ok(count >= 6);
+  const sizes = new Set();
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (let i = 0; i < count; i++) {
+    const off = 6 + i * 16;
+    const w = buf[off] || 256;
+    const h = buf[off + 1] || 256;
+    const size = buf.readUInt32LE(off + 8);
+    const poff = buf.readUInt32LE(off + 12);
+    assert.equal(w, h);
+    assert.ok(poff + size <= buf.length);
+    sizes.add(w);
+    if (w < 256) {
+      assert.equal(buf.readUInt32LE(poff), 40);
+      assert.equal(buf.readInt32LE(poff + 4), w);
+      assert.equal(buf.readInt32LE(poff + 8), h * 2);
+      assert.equal(buf.readUInt16LE(poff + 14), 32);
+      assert.equal(buf.readUInt32LE(poff + 16), 0);
+    } else {
+      assert.deepEqual(buf.subarray(poff, poff + 8), pngSig);
+    }
+  }
+  for (const required of [16, 24, 32, 48, 256]) assert.ok(sizes.has(required));
+});
+test('main.cjs uses tray balloon instead of WinToast Notification to avoid broken temp shortcuts', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8');
+  assert.doesNotMatch(mainSrc, /\bnew\s+Notification\s*\(/);
+  assert.match(mainSrc, /displayBalloon/);
+  assert.match(mainSrc, /cleanupBrokenShortcut/);
+});
